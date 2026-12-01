@@ -49,7 +49,7 @@ os.environ["CHD_API_KEY"] = _secret("CHD_API_KEY")
 
 REPO = "https://github.com/bailiang0369/bn_hisdata.git"
 WORK = "/kaggle/working"
-START, END = "2025-07-01", "2026-10-20"
+START, END = "2025-07-01", "2026-11-30"
 _s, _e = date.fromisoformat(START), date.fromisoformat(END)
 
 os.chdir(WORK)
@@ -156,7 +156,7 @@ def _upload_day(d):
 def _restore():
     """从 GitHub Releases 补齐本地缺失的天。"""
     y, m = 2025, 7
-    while (y, m) <= (2026, 10):
+    while (y, m) <= (2026, 11):
         ch = f"{y:04d}-{m:02d}"
         r = _gh("GET", f"{GH_API}/repos/{GH_REPO}/releases/tags/{GH_TAG(ch)}")
         if r.status_code == 200:

@@ -47,7 +47,7 @@ GH_UPLOAD = "https://uploads.github.com"
 DL_BASE = f"https://github.com/{GH_REPO}/releases/download"
 
 START = os.environ.get("START", "2025-07-01")
-END = os.environ.get("END", "2026-10-20")
+END = os.environ.get("END", "2026-11-30")
 # 标的可用环境变量覆盖（VISION_SYMBOL）；默认 BTCUSDT，保持既有行为不变。
 SYMBOL = os.environ.get("VISION_SYMBOL", "BTCUSDT")
 EXCHANGES = ("binance_futures", "binance_spot")
