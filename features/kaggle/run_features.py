@@ -254,6 +254,7 @@ def main():
         subprocess.run(["git", "clone", REPO, str(ROOT)], check=True)
 
     # 1) 逐月 L1（futures + spot），直接吃 data-YYYY-MM 的日包
+    recomputed_months: set[str] = set()   # L1 重算过的月 -> 月度数据集文件也要覆盖上传
     for m in months():
         done = all((L1 / f"ob_features_{ex}_{m}.parquet").exists() for ex in EXCHANGES)
         if done:
@@ -314,6 +315,8 @@ def main():
             print(f"[{m}] upload L1 {ex}",
                   upload_replace(L1_TAG, fp) if ex in recomputed else upload(L1_TAG, fp),
                   flush=True)
+        if recomputed:
+            recomputed_months.add(m)
         shutil.rmtree(mdir, ignore_errors=True)
 
     # 2) 全序列 rolling + 校验（build_ob_dataset 内部用 glob 展开，不碰 K 线）
@@ -323,8 +326,11 @@ def main():
         "--out-dir", str(DS), "--symbol", SYMBOL)
 
     # 3) 上传逐月 ob 数据集（增量中间态，供单月消费/断点续传）
+    #    L1 重算过的月（如边界月扩窗后）内容会变，必须覆盖上传，不能按名 skip
     for fp in sorted(DS.glob(f"ob_{SYMBOL}_2*.parquet")):
-        print(f"upload {fp.name}", upload(DS_TAG, fp), flush=True)
+        fm = fp.stem.rsplit("_", 1)[-1]
+        how = upload_replace(DS_TAG, fp) if fm in recomputed_months else upload(DS_TAG, fp)
+        print(f"upload {fp.name}", how, flush=True)
 
     # 4) 全窗口单文件（build_ob_dataset 已产出）覆盖上传
     final = DS / f"ob_{SYMBOL}.parquet"
