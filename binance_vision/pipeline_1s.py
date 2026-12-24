@@ -204,20 +204,31 @@ def cmd_backfill(args) -> int:
     end = _parse_date(args.end) if args.end else _utc_yesterday()
     plan = _month_plan(start, end)
     log(f"backfill {args.symbol} {start}..{end}: {len(plan)} jobs, out={OUT_DIR}")
-    by_year: dict[int, list[pl.DataFrame]] = {}
     failed = []
+    cur_year = None
+    buf: list[pl.DataFrame] = []
+
+    def flush() -> None:
+        nonlocal buf
+        if buf and cur_year is not None:
+            merge_year(args.symbol, cur_year, pl.concat(buf, how="vertical_relaxed"), OUT_DIR)
+            buf = []
+
     for i, (kind, item) in enumerate(plan, 1):
+        year = item[0] if kind == "month" else item.year
+        if cur_year is not None and year != cur_year:
+            flush()  # 按年流式落盘：峰值内存只保留一年，不把 7 年 1s 全堆在 RAM
+        cur_year = year
         try:
             df = (fetch_month(args.symbol, *item) if kind == "month"
                   else fetch_day(args.symbol, item))
-            by_year.setdefault(item[0] if kind == "month" else item.year, []).append(df)
+            buf.append(df)
             if i % 10 == 0 or i == len(plan):
-                log(f"  {i}/{len(plan)} ok")
+                log(f"  {i}/{len(plan)} ok ({year})")
         except Exception as e:
             failed.append((kind, item, str(e)[:120]))
             log(f"  {i}/{len(plan)} FAIL {kind} {item}: {str(e)[:120]}")
-    for year, frames in sorted(by_year.items()):
-        merge_year(args.symbol, year, pl.concat(frames, how="vertical_relaxed"), OUT_DIR)
+    flush()
     if failed:
         log(f"backfill 完成但有 {len(failed)} 个失败区间，重跑同一命令可续传")
         return 1
