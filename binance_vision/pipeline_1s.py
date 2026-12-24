@@ -99,8 +99,8 @@ def fetch_month(symbol: str, year: int, month: int, retries: int = 3) -> pl.Data
 
 
 def covered_days(df: pl.DataFrame) -> set[date]:
-    """从 close_time（右闭）还原覆盖的 UTC 日期集合。"""
-    return {datetime.fromtimestamp(ct / 1000, timezone.utc).date()
+    """从 close_time（右闭 = bar 结束 +1ms）还原覆盖的 UTC 日期集合。"""
+    return {datetime.fromtimestamp((ct - 1) / 1000, timezone.utc).date()
             for ct in df["close_time"].to_list()}
 
 
@@ -131,7 +131,7 @@ def write_metadata(out_dir: Path, dataset: str = DATASET) -> Path:
             for p in files
         ],
     }
-    mp = out_dir / "datasets-metadata.json"
+    mp = out_dir / "dataset-metadata.json"
     mp.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     return mp
 
@@ -140,22 +140,24 @@ def publish_dataset(out_dir: Path, dataset: str = DATASET, message: str = "") ->
     """创建或更新公开 Kaggle Dataset（parquet 保持原样，不转 CSV）。"""
     write_metadata(out_dir, dataset)
     cmd = ["kaggle", "datasets", "version", "-p", str(out_dir), "-m",
-           message or f"update {datetime.now(timezone.utc).date()}", "-t", "-q"]
+           message or f"update {datetime.now(timezone.utc).date()}"]
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                        errors="replace")
+    out = (r.stdout + "\n" + r.stderr).strip()
     if r.returncode == 0:
         log(f"[kaggle] version OK: {dataset}")
         return
     # 首次发布时版本命令会失败，改为 create --public
-    if "does not exist" in (r.stderr + r.stdout).lower() or "not found" in (r.stderr + r.stdout).lower():
-        r2 = subprocess.run(["kaggle", "datasets", "create", "-p", str(out_dir),
-                             "-u", "-t", "-q"],
+    low = out.lower()
+    if "does not exist" in low or "not found" in low or "404" in low:
+        r2 = subprocess.run(["kaggle", "datasets", "create", "-p", str(out_dir), "-u"],
                             capture_output=True, text=True, encoding="utf-8", errors="replace")
+        out2 = (r2.stdout + "\n" + r2.stderr).strip()
         if r2.returncode == 0:
             log(f"[kaggle] create OK: {dataset}")
             return
-        raise SystemExit(f"kaggle datasets create failed: {r2.stderr[-500:]}")
-    raise SystemExit(f"kaggle datasets version failed: {r.stderr[-500:]}")
+        raise SystemExit(f"kaggle datasets create failed rc={r2.returncode}: {out2[-800:]}")
+    raise SystemExit(f"kaggle datasets version failed rc={r.returncode}: {out[-800:]}")
 
 
 def cmd_smoke(args) -> int:
