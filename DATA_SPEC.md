@@ -37,8 +37,9 @@
 `binance_vision/kaggle/pipeline_1s_run.py`（`bn_bt/kaggle_launcher.py` 的
 `PROJECTS["vision1s"]`）。单日冒烟实测 `BTCUSDT 2026-12-20`：86,400 行、
 `close_time` 严格 1000ms 递增，与 1m `vision-base` 的右闭语义一致。
-2026-11-01~12-23 已发布到 `byh850515/vision-1s-spot`（BTCUSDT/ETHUSDT 各 4,579,200 行、
-53 天×86,400，61.6/53.5 MB）；历史 2020~2026-10 尚未回补。
+2020-01-01~2026-12-23 已全量发布到 `byh850515/vision-1s-spot`（BTCUSDT/ETHUSDT 各 7 个年度
+parquet，共 14 个文件、约 5.83 GB；2024 起逐年行数=天数×86,400，2020~2023 因源端零星
+维护缺口分别少 0.24%~0.52%）。数据源实际可回溯到 2017-08（未回补）。
 | L2 | lob | 1m | GitHub Release | `ob-dataset-vol8` | 无 |
 | L2 | lob | 10s | Kaggle Dataset | `byh850515/ob-fine-10s` | 30s / **H ≤ 5min** |
 | L2 | lob | 1s | Kaggle Dataset | `byh850515/ob-fine-1s` | 10s / **H ≤ 5min** |
