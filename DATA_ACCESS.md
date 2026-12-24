@@ -10,6 +10,8 @@
 - K 线（`vision-base`）**按自然年**切分，每日自动更新，最新覆盖到的日期见
   [`DATA_STATUS.md`](DATA_STATUS.md)；订单簿侧仍按月切分。
 - 仓库里 `**/data/` 被 gitignore，产物**只走 Release**，不在 git 里。
+- L0 / L1 / L2 分层、1s 现货与细粒度 LOB 的命名/载体/半衰期规范见
+  [`DATA_SPEC.md`](DATA_SPEC.md)（消费端统一入口 `quant_core.data.load_standard`）。
 
 ---
 
