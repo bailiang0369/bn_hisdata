@@ -31,6 +31,12 @@
 |---|---|---|---|---|---|
 | L1 | kline | 1m | GitHub Release | `vision-base` | 无 |
 | L1 | kline | 1s | Kaggle Dataset | `byh850515/vision-1s-spot` | 无（原始 K 线，不限制） |
+
+1s 现货处理管线已实现：`binance_vision/pipeline_1s.py`（Vision spot 1s 日/月 zip →
+8 列 L1 标准化年度 parquet → `byh850515/vision-1s-spot`），Kaggle 入口为
+`binance_vision/kaggle/pipeline_1s_run.py`（`bn_bt/kaggle_launcher.py` 的
+`PROJECTS["vision1s"]`）。单日冒烟实测 `BTCUSDT 2026-12-20`：86,400 行、
+`close_time` 严格 1000ms 递增，与 1m `vision-base` 的右闭语义一致。
 | L2 | lob | 1m | GitHub Release | `ob-dataset-vol8` | 无 |
 | L2 | lob | 10s | Kaggle Dataset | `byh850515/ob-fine-10s` | 30s / **H ≤ 5min** |
 | L2 | lob | 1s | Kaggle Dataset | `byh850515/ob-fine-1s` | 10s / **H ≤ 5min** |
