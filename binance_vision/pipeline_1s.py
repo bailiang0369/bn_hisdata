@@ -229,7 +229,8 @@ def cmd_audit(args) -> int:
     for p in sorted(OUT_DIR.glob("*_1s_spot_*.parquet")):
         lf = pl.scan_parquet(p)
         n = lf.select(pl.len()).collect().item()
-        lo, hi = lf.select(pl.col("close_time").min(), pl.col("close_time").max()).collect().row(0)
+        lo, hi = lf.select(pl.col("close_time").min().alias("lo"),
+                           pl.col("close_time").max().alias("hi")).collect().row(0)
         days = len(covered_days(lf.select("close_time").collect()))
         log(f"{p.name}: {n:,} 行, {days} 天, {lo}..{hi}, {p.stat().st_size / 1e6:.1f} MB")
     return 0
