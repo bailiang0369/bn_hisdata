@@ -15,11 +15,29 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "binance_vision"))
 import pipeline_1s as p  # noqa: E402
+
+
+def _seed_existing(out_dir: Path, dataset: str) -> None:
+    """增量回补前先把线上 Dataset 现有年度文件拉回 staging，避免新版本丢旧年份。"""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run(
+        ["kaggle", "datasets", "download", "-d", dataset, "-p", str(out_dir),
+         "--unzip", "-q"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    out = (r.stdout + "\n" + r.stderr).strip()
+    if r.returncode != 0:
+        p.log(f"[seed] 拉取现有 Dataset 失败 rc={r.returncode}（若为首次发布可忽略）: {out[-300:]}")
+        return
+    files = sorted(x.name for x in out_dir.glob("*_1s_spot_*.parquet"))
+    p.log(f"[seed] 已恢复现有年度文件 {len(files)} 个: {files}")
 
 
 def main() -> int:
@@ -28,8 +46,11 @@ def main() -> int:
     start = os.environ.get("START_DATE", "")
     end = os.environ.get("END_DATE", "")
     publish = os.environ.get("PUBLISH", "1") == "1"
+    keep_existing = os.environ.get("KEEP_EXISTING", "1") == "1"
     p.log(f"vision1s symbols={symbols} start={start or '(update)'} end={end} "
-          f"publish={publish} out={p.OUT_DIR} dataset={p.DATASET}")
+          f"publish={publish} keep_existing={keep_existing} out={p.OUT_DIR} dataset={p.DATASET}")
+    if keep_existing:
+        _seed_existing(Path(p.OUT_DIR), p.DATASET)
 
     rc = 0
     for sym in symbols:
