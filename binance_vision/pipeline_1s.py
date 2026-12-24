@@ -147,17 +147,17 @@ def publish_dataset(out_dir: Path, dataset: str = DATASET, message: str = "") ->
     if r.returncode == 0:
         log(f"[kaggle] version OK: {dataset}")
         return
-    # 首次发布时版本命令会失败，改为 create --public
-    low = out.lower()
-    if "does not exist" in low or "not found" in low or "404" in low:
-        r2 = subprocess.run(["kaggle", "datasets", "create", "-p", str(out_dir), "-u"],
-                            capture_output=True, text=True, encoding="utf-8", errors="replace")
-        out2 = (r2.stdout + "\n" + r2.stderr).strip()
-        if r2.returncode == 0:
-            log(f"[kaggle] create OK: {dataset}")
-            return
-        raise SystemExit(f"kaggle datasets create failed rc={r2.returncode}: {out2[-800:]}")
-    raise SystemExit(f"kaggle datasets version failed rc={r.returncode}: {out[-800:]}")
+    # 首次发布（Dataset 尚不存在）时 version 会以裸 CreateDatasetVersion 失败，回退 create
+    log(f"[kaggle] version 失败 rc={r.returncode}，尝试 create：{out[-300:]}")
+    r2 = subprocess.run(["kaggle", "datasets", "create", "-p", str(out_dir), "-u"],
+                        capture_output=True, text=True, encoding="utf-8", errors="replace")
+    out2 = (r2.stdout + "\n" + r2.stderr).strip()
+    if r2.returncode == 0:
+        log(f"[kaggle] create OK: {dataset}")
+        return
+    raise SystemExit(
+        f"kaggle datasets create failed rc={r2.returncode}: {out2[-800:]}\n"
+        f"--- version output ---\n{out[-400:]}")
 
 
 def cmd_smoke(args) -> int:
