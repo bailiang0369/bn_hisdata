@@ -22,6 +22,7 @@ Two expansion strategies (2026-10-21):
     the dense path whenever the bound cannot be confirmed -- the fast path
     is either provably equivalent to dense or unused.
 """
+import os
 import time
 import warnings
 
@@ -187,6 +188,31 @@ def _asof(left_sorted: pl.DataFrame, agg: pl.DataFrame) -> pl.DataFrame:
         )
 
 
+def _asof_ffill(left_sorted: pl.DataFrame, agg: pl.DataFrame) -> pl.DataFrame:
+    """Backward asof via sort + group-boundary-guarded forward_fill (no hash-asof).
+
+    `left_sorted` has (sc, px, bucket); `agg` has (sc, px, bucket, q).
+    Concatenate agg rows (flagged _p=False, sorted before pairs at the same
+    bucket) with pair rows (_p=True), sort by (sc, px, bucket, _p), then
+    forward_fill q inside each (sc, px) run -- nulling q on the first row of
+    every group prevents leakage across levels. Exactly equivalent to
+    join_asof(strategy="backward", by=["sc", "px"]), but a linear scan instead
+    of a 37M-row hash-group asof.
+    """
+    n = left_sorted.height
+    a = agg.select(["sc", "px", "bucket", "q"]).with_columns(pl.lit(False).alias("_p"))
+    b = left_sorted.select(["sc", "px", "bucket"]).with_columns(
+        pl.lit(None, dtype=agg.schema["q"]).alias("q"), pl.lit(True).alias("_p"))
+    both = pl.concat([a, b], how="vertical").sort(["sc", "px", "bucket", "_p"])
+    new_grp = (pl.col("sc") != pl.col("sc").shift(1)) | (pl.col("px") != pl.col("px").shift(1))
+    filled = both.with_columns(
+        pl.when(new_grp & pl.col("_p")).then(None).otherwise(pl.col("q")).alias("_q")
+    ).with_columns(pl.col("_q").forward_fill().alias("q"))
+    out = filled.filter(pl.col("_p")).select(["sc", "px", "bucket", "q"])
+    assert out.height == n, (out.height, n)
+    return out
+
+
 def _decode(merged: pl.DataFrame) -> pl.DataFrame:
     """q -> Float32 + sc -> side string, canonical column order."""
     return merged.with_columns([
@@ -232,7 +258,7 @@ def _pairs_self_verified(merged: pl.DataFrame, win: pl.DataFrame,
         ((pl.col("best_bid") + pl.col("best_ask")) / 2).alias("mid"))
     if mb.height != win.height:
         return False
-    m2 = merged.join(win.select(["bucket", "lo", "hi"]), on="bucket", how="inner") \
+    m2 = q.join(win.select(["bucket", "lo", "hi"]), on="bucket", how="inner") \
         .join(mb.select(["bucket", "mid"]), on="bucket", how="inner")
     # 注意 (pl.col("q") > 0) 的括号不能省：Python 里 & 的优先级高于比较
     # 运算符，写成 q > 0 & X 会被解析成 q > (0 & X)（恒为 q > 0，全部通过），
@@ -281,7 +307,9 @@ def _grid_pairs(base: pl.DataFrame, band: float, bucket_ms: int = 60000,
     if pairs.height == 0:
         return None
     t = time.perf_counter()
-    merged = _asof(pairs.sort(["sc", "px", "bucket"]), agg)
+    left = pairs.sort(["sc", "px", "bucket"])
+    merged = (_asof_ffill(left, agg) if os.environ.get("OB_ASOF") == "ffill"
+              else _asof(left, agg))
     if timings is not None:
         timings["asof"] = time.perf_counter() - t
     t = time.perf_counter()
