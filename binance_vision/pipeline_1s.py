@@ -173,6 +173,7 @@ def cmd_smoke(args) -> int:
 
 
 def cmd_update(args) -> int:
+    """补 UTC 昨天（或 DATE）并并入当年文件；源站未发布（Unavailable）由调用方决定跳过。"""
     d = _parse_date(args.date) if args.date else _utc_yesterday()
     df = fetch_day(args.symbol, d)
     merge_year(args.symbol, d.year, df, OUT_DIR)
@@ -225,7 +226,7 @@ def cmd_backfill(args) -> int:
             buf.append(df)
             if i % 10 == 0 or i == len(plan):
                 log(f"  {i}/{len(plan)} ok ({year})")
-        except Exception as e:
+        except (Exception, SystemExit) as e:  # _download 重试耗尽会抛 SystemExit，别让一天拖垮整轮回补
             failed.append((kind, item, str(e)[:120]))
             log(f"  {i}/{len(plan)} FAIL {kind} {item}: {str(e)[:120]}")
     flush()
