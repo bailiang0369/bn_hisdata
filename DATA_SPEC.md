@@ -47,6 +47,15 @@ parquet，共 14 个文件、约 5.83 GB；2024 起逐年行数=天数×86,400�
 Kaggle Dataset 的 `dataset-metadata.json` / 发布说明必须写明：
 `half_life_sec`、`max_horizon_min`、`time_col`、`close_time` 右闭语义、以及「仅服务 H=3/5」。
 
+1s 细粒度盘口特征管线已实现：`features/ob_fine.py`（1s sparse 重建 → ±band+mid →
+30 分钟 1s 对数收益 std 的 sigma → vol8 分箱 → `l1_from_bin_agg` → 月度连续 1s reindex →
+L2；列名/公式与 1m `ob_v8` futures 块同义，91 列 = `close_time` + 90 个 `ob_*`，
+`_1m/_5m` 差分 = shift 60/300 行，vol bucket 在分钟边界子序列上算后 `join_asof` 映射回秒）
++ 顶层 Kaggle 入口 `ob_fine_run.py`（`PROJECTS["obfine1s"]`，逐小时拉 R2 流式处理，月度文件
+`ob_v8_{SYMBOL}_1s_{YYYY-MM}.parquet` → `byh850515/ob-fine-1s`，seeding 失败拒绝发布）。
+2026-12-25 12 小时 smoke 通过：0 fallback、~14.7s/小时（重建 ~12s、band+agg ~2s）、
+缺秒 0、10.2MB/12h（约 0.6GB/月）。
+
 ## 3. 半衰期约束（写进元信息并由读取端强校验）
 
 - 订单簿信息几十秒即衰减：**1s / 10s 级盘口只服务 H=3/5，禁止进入 15m / 30m / 日线模型**。
