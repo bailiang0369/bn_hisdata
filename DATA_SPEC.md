@@ -52,11 +52,17 @@ Kaggle Dataset 的 `dataset-metadata.json` / 发布说明必须写明：
 L2；列名/公式与 1m `ob_v8` futures 块同义，91 列 = `close_time` + 90 个 `ob_*`，
 `_1m/_5m` 差分 = shift 60/300 行，vol bucket 在分钟边界子序列上算后 `join_asof` 映射回秒）
 + 顶层 Kaggle 入口 `ob_fine_run.py`（`PROJECTS["obfine1s"]`，逐小时拉 R2 流式处理，月度文件
-`ob_v8_{SYMBOL}_1s_{YYYY-MM}.parquet` → `byh850515/ob-fine-1s`，seeding 失败拒绝发布）。
+`ob_v8_{SYMBOL}_1s_{YYYY-MM}.parquet` → `byh850515/ob-fine-1s`，seeding 失败拒绝发布；
+`MONTHS=YYYY-MM,YYYY-MM` 可单 kernel 顺序跑多月并逐月增量发布，复用 staging 避免重复下载）。
+R2 原始小时文件覆盖 2025-07~2026-12（`binance_futures/BTCUSDT`）；与 1m `ob-dataset-vol8`
+对齐的目标窗口为 2025-07~2026-11（18 个月）。
 2026-12-25 12 小时 smoke 通过：0 fallback、~14.7s/小时（重建 ~12s、band+agg ~2s）、
 缺秒 0、10.2MB/12h。首月 2026-09 BTCUSDT futures 已发布到 `byh850515/ob-fine-1s`：
 `ob_v8_BTCUSDT_1s_2026-09.parquet`（2,592,001 行 × 91 列、612.8MB，720/720 小时、0 fallback、
 缺秒 3,340、耗时 ~4.06h）。
+2026-12-25 实测小时级 2 进程并行（`WORKERS=2` + `POLARS_MAX_THREADS=2`）：12h smoke 与串行
+一致（43,201 行 × 91 列、0 fallback、0 缺秒、10.2MB），但耗时 280s vs 串行约 176s——
+Kaggle CPU 配额下 polars 已吃满核，多进程只增加 warmup 与 chunk 落盘开销，生产默认 `WORKERS=1`。
 
 ## 3. 半衰期约束（写进元信息并由读取端强校验）
 
