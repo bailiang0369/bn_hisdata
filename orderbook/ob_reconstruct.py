@@ -317,8 +317,17 @@ def _grid_pairs(base: pl.DataFrame, band: float, bucket_ms: int = 60000,
             (pl.col("q") != pl.col("q_f"))
             & pl.col("q").is_not_null() & pl.col("q_f").is_not_null()).height
         n_null = j.filter(pl.col("q").is_null() != pl.col("q_f").is_null()).height
+        only_m1 = j.filter(pl.col("q").is_null() & pl.col("q_f").is_not_null())
+        only_m2 = j.filter(pl.col("q_f").is_null() & pl.col("q").is_not_null())
         print(f"[ASOF_DEBUG] left={left.height:,} agg={agg.height:,} "
-              f"q_diff={n_diff:,} null_diff={n_null:,}", flush=True)
+              f"q_diff={n_diff:,} null_diff={n_null:,} "
+              f"null_in_asof={int(m1['q'].null_count()):,} "
+              f"null_in_ffill={int(m2['q'].null_count()):,} "
+              f"only_asof_null={only_m1.height:,} only_ffill_null={only_m2.height:,}", flush=True)
+        if only_m1.height:
+            print(f"[ASOF_DEBUG] sample only_asof_null: {only_m1.head(5).to_dicts()}", flush=True)
+        if only_m2.height:
+            print(f"[ASOF_DEBUG] sample only_ffill_null: {only_m2.head(5).to_dicts()}", flush=True)
         merged = m1
     else:
         merged = _asof_ffill(left, agg) if asof_mode == "ffill" else _asof(left, agg)
