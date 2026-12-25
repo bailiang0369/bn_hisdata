@@ -305,46 +305,20 @@ def _pivot_bins(bin_agg: pl.DataFrame, bin_names: tuple[str, ...]) -> pl.DataFra
     return wide.select(order)
 
 
-def build_l1(band_path: str | Path, mid_path: str | Path,
-             limit_rows: int | None = None,
-             bin_mode: str = DEFAULT_BIN_MODE) -> pl.DataFrame:
-    """band(+mid) -> 分钟截面特征表（主键 close_time）。
+def l1_from_bin_agg(bin_agg: pl.DataFrame, mid: pl.DataFrame,
+                    sigma: pl.DataFrame | None,
+                    bin_mode: str = DEFAULT_BIN_MODE,
+                    step_ms: int = 60_000) -> pl.DataFrame:
+    """(bucket, key) 分箱聚合 + mid(+sigma) -> L1 截面特征表（主键 close_time）。
 
-    `band_path` / `mid_path` 可以是单文件、通配（一个月的日包）或 glob 列表。
-    多文件时逐日聚合再合并，日界重复的那一分钟按目录名切掉，不会重复计入。
-
-    bin_mode="vol8"（默认）：按 `距离 / σ_t` 的波动率倍数分箱（v0..v4，1/2/4/8σ），
-    并多输出 `ob_sigma_bps`（当期 1 分钟波动尺度）。
-    bin_mode="vol"/"vol02"：同上但边界不同（0.5/1/2/4σ、0.2/0.5/1/2σ），仅作对照。
-    bin_mode="bps"：历史口径，按固定 bps 距离分箱（b0..b4）。
-    所有口径都是 5 个桶、列数一致。
-
-    `limit_rows` 只用于本地冒烟测试：截取文件最前面的 N 行跑通逻辑，避免在
-    本地对 1.5 亿行做聚合（那是 Kaggle 的活）。全量计算必须走流式引擎。
+    从 build_l1 抽出来的共享实现：1m（step_ms=60000）与 1s 细粒度管线
+    （ob_fine.py, step_ms=1000）都用同一套公式，避免两份口径漂移。
+    `mid` 需含 bucket/mid/spread；`sigma` 需含 bucket/sigma（None 时不分箱 sigma）。
     """
     if bin_mode not in BIN_MODES:
         raise SystemExit(f"unknown bin_mode: {bin_mode}")
     edges, names = BIN_MODES[bin_mode]
     near, upto10, far = _groups(bin_mode)
-
-    mid = (
-        pl.scan_parquet(str(mid_path))
-        .unique(subset=["bucket"], keep="any")
-        .select("bucket", "mid", "spread")
-        .collect()
-        .sort("bucket")
-    )
-    # 除了 "bps" 以外都是波动率口径（vol / vol8 ...），都要先算 sigma
-    sigma = _sigma_from_mid(mid) if bin_mode != "bps" else None
-
-    files = sorted(glob.glob(str(band_path)))
-    if not files:
-        raise SystemExit(f"没有 band 文件匹配 {band_path}")
-    log(f"band files: {len(files)}")
-
-    log(f"aggregating bins (mode={bin_mode}) ...")
-    bin_agg = _bin_agg(files, edges, sigma, limit_rows=limit_rows)
-    log(f"bin rows: {bin_agg.height:,}")
 
     df = _pivot_bins(bin_agg, names).join(mid, on="bucket", how="left")
     if sigma is not None:
@@ -408,7 +382,7 @@ def build_l1(band_path: str | Path, mid_path: str | Path,
     )
 
     df = df.with_columns(
-        (pl.col("bucket") + 60_000).alias("close_time"),
+        (pl.col("bucket") + step_ms).alias("close_time"),
         pl.col("mid").alias("ob_mid"),
     ).drop(["bucket", "mid", "_qx_bid", "_qx_ask", "_q2_bid", "_q2_ask"])
     cols = ["close_time", "ob_mid"]
@@ -419,6 +393,50 @@ def build_l1(band_path: str | Path, mid_path: str | Path,
         if c not in ("close_time", "ob_mid")
     ])
     return _sanitize(df)
+
+
+def build_l1(band_path: str | Path, mid_path: str | Path,
+             limit_rows: int | None = None,
+             bin_mode: str = DEFAULT_BIN_MODE) -> pl.DataFrame:
+    """band(+mid) -> 分钟截面特征表（主键 close_time）。
+
+    `band_path` / `mid_path` 可以是单文件、通配（一个月的日包）或 glob 列表。
+    多文件时逐日聚合再合并，日界重复的那一分钟按目录名切掉，不会重复计入。
+
+    bin_mode="vol8"（默认）：按 `距离 / σ_t` 的波动率倍数分箱（v0..v4，1/2/4/8σ），
+    并多输出 `ob_sigma_bps`（当期 1 分钟波动尺度）。
+    bin_mode="vol"/"vol02"：同上但边界不同（0.5/1/2/4σ、0.2/0.5/1/2σ），仅作对照。
+    bin_mode="bps"：历史口径，按固定 bps 距离分箱（b0..b4）。
+    所有口径都是 5 个桶、列数一致。
+
+    `limit_rows` 只用于本地冒烟测试：截取文件最前面的 N 行跑通逻辑，避免在
+    本地对 1.5 亿行做聚合（那是 Kaggle 的活）。全量计算必须走流式引擎。
+    """
+    if bin_mode not in BIN_MODES:
+        raise SystemExit(f"unknown bin_mode: {bin_mode}")
+    edges, names = BIN_MODES[bin_mode]
+    near, upto10, far = _groups(bin_mode)
+
+    mid = (
+        pl.scan_parquet(str(mid_path))
+        .unique(subset=["bucket"], keep="any")
+        .select("bucket", "mid", "spread")
+        .collect()
+        .sort("bucket")
+    )
+    # 除了 "bps" 以外都是波动率口径（vol / vol8 ...），都要先算 sigma
+    sigma = _sigma_from_mid(mid) if bin_mode != "bps" else None
+
+    files = sorted(glob.glob(str(band_path)))
+    if not files:
+        raise SystemExit(f"没有 band 文件匹配 {band_path}")
+    log(f"band files: {len(files)}")
+
+    log(f"aggregating bins (mode={bin_mode}) ...")
+    bin_agg = _bin_agg(files, edges, sigma, limit_rows=limit_rows)
+    log(f"bin rows: {bin_agg.height:,}")
+
+    return l1_from_bin_agg(bin_agg, mid, sigma, bin_mode=bin_mode, step_ms=60_000)
 
 
 def main() -> None:

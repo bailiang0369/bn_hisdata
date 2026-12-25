@@ -101,20 +101,24 @@ def _prepare_base(df_raw: pl.DataFrame) -> pl.DataFrame:
     return base
 
 
-def _bucket_windows(base: pl.DataFrame, band: float) -> pl.DataFrame | None:
-    """Per-bucket rigorous bounds on the minute's mid, from touched prices.
+def _bucket_windows(base: pl.DataFrame, band: float, bucket_ms: int = 60000,
+                    all_buckets_from_base: bool = False) -> pl.DataFrame | None:
+    """Per-bucket rigorous bounds on the bucket's mid, from touched prices.
 
-    Bucket b's state is the state after the LAST message in [b, b+60s); that
-    message's max touched bid (qty>0) is a live level at that instant, hence
+    Bucket b's state is the state after the LAST message in [b, b+bucket_ms);
+    that message's max touched bid (qty>0) is a live level at that instant, hence
     best_bid >= it and mid >= best_bid; symmetrically mid <= best_ask <= its
     min touched ask. Therefore mid(b) in [tb_b, ta_b] and every band level
     (px within +-band of mid(b)) lies in [(1-band)*tb_b, (1+band)*ta_b].
 
-    Per side, the bound is taken from the last message OF THAT MINUTE that
+    Per side, the bound is taken from the last message OF THAT BUCKET that
     touched the side, then forward-filled across buckets that did not touch
     the side (no touch since -> the best price cannot have moved up; it can
     only have dropped via a removal, which is the documented gap caveat and
     is caught by _pairs_self_verified when it moves the mid out of bounds).
+
+    all_buckets_from_base=True (1s 细粒度用): 桶集合取 base 里所有事件的桶
+    （含只有 qty=0 撤单的桶）。1m 默认 False 保持历史行为不变。
 
     Returns (bucket, tb, ta, lo, hi) or None when no qty>0 rows exist at all.
     """
@@ -125,9 +129,14 @@ def _bucket_windows(base: pl.DataFrame, band: float) -> pl.DataFrame | None:
         pl.col("px").filter(pl.col("side") == "bid").max().alias("tb"),
         pl.col("px").filter(pl.col("side") == "ask").min().alias("ta"),
     ).with_columns(
-        ((pl.col("event_time") // 60000) * 60000).cast(pl.Int64).alias("bucket")
+        ((pl.col("event_time") // bucket_ms) * bucket_ms).cast(pl.Int64).alias("bucket")
     )
-    all_buckets = pl.DataFrame({"bucket": sorted(msg["bucket"].unique().to_list())})
+    if all_buckets_from_base:
+        bvals = sorted(((base["event_time"] // bucket_ms) * bucket_ms)
+                       .unique().to_list())
+    else:
+        bvals = sorted(msg["bucket"].unique().to_list())
+    all_buckets = pl.DataFrame({"bucket": bvals})
     gov_bid = msg.filter(pl.col("tb").is_not_null()).group_by("bucket").agg(
         pl.col("tb").sort_by("event_time").last().alias("tb")
     )
@@ -150,10 +159,10 @@ def _bucket_windows(base: pl.DataFrame, band: float) -> pl.DataFrame | None:
     )
 
 
-def _agg_keys(base: pl.DataFrame):
+def _agg_keys(base: pl.DataFrame, bucket_ms: int = 60000):
     """(agg, keys): last qty per (sc, px, bucket) and the distinct levels."""
     b2 = base.with_columns([
-        ((pl.col("event_time") // 60000) * 60000).cast(pl.Int64).alias("bucket"),
+        ((pl.col("event_time") // bucket_ms) * bucket_ms).cast(pl.Int64).alias("bucket"),
         pl.when(pl.col("side") == "bid").then(0)
         .when(pl.col("side") == "ask").then(1).otherwise(2)
         .cast(pl.Int8).alias("sc"),
@@ -235,7 +244,8 @@ def _pairs_self_verified(merged: pl.DataFrame, win: pl.DataFrame,
     return strip.height == 0
 
 
-def _grid_pairs(base: pl.DataFrame, band: float) -> pl.DataFrame | None:
+def _grid_pairs(base: pl.DataFrame, band: float, bucket_ms: int = 60000,
+                all_buckets_from_base: bool = False) -> pl.DataFrame | None:
     """Per-bucket pair expansion (sparse path). Returns None to signal
     "could not prove equivalence -- caller must use the dense path".
 
@@ -244,14 +254,14 @@ def _grid_pairs(base: pl.DataFrame, band: float) -> pl.DataFrame | None:
     per-bucket windows) pre-filters the events so the agg and the key set
     shrink too; it cannot affect rigor because every window is inside it.
     """
-    win = _bucket_windows(base, band)
+    win = _bucket_windows(base, band, bucket_ms, all_buckets_from_base)
     if win is None:
         return None
     cover_lo, cover_hi = win["lo"].min(), win["hi"].max()
     if cover_lo is None or cover_hi is None:
         return None
     base_f = base.filter(pl.col("px").is_between(cover_lo, cover_hi))
-    agg, keys = _agg_keys(base_f)
+    agg, keys = _agg_keys(base_f, bucket_ms)
     if keys.height == 0:
         return None
     pairs = keys.join_where(
@@ -265,31 +275,51 @@ def _grid_pairs(base: pl.DataFrame, band: float) -> pl.DataFrame | None:
     return _decode(merged)
 
 
-def reconstruct_state(df_raw: pl.DataFrame) -> pl.DataFrame:
-    """Return the full per-(side, px, minute-bucket) book state (dense).
+def reconstruct_state(df_raw: pl.DataFrame, bucket_ms: int = 60000) -> pl.DataFrame:
+    """Return the full per-(side, px, bucket) book state (dense).
 
-    Output columns: side (str), px (f64), bucket (i64, minute-ms), q (f32).
+    Output columns: side (str), px (f64), bucket (i64, bucket-ms), q (f32).
+    bucket_ms defaults to 60_000 (1m); pass 1000 for 1s snapshots.
     See _decode / _grid_dense for semantics and the dtype rationale
     (q is Float32 to shrink the band table ~1/3; px MUST stay Float64 because
     it identifies a price level and f32's ULP exceeds the tick above 131072).
     """
     base = _prepare_base(df_raw)
-    agg, keys = _agg_keys(base)
+    agg, keys = _agg_keys(base, bucket_ms)
     return _decode(_grid_dense(agg, keys))
 
 
-def reconstruct_state_sparse(df_raw: pl.DataFrame, band: float = 0.003) -> pl.DataFrame:
+def reconstruct_state_sparse_checked(
+    df_raw: pl.DataFrame, band: float = 0.003, bucket_ms: int = 60000,
+    all_buckets_from_base: bool = False,
+) -> tuple[pl.DataFrame, bool]:
+    """Same as :func:`reconstruct_state_sparse`, plus a dense-fallback flag.
+
+    At 1s the dense fallback grid is far larger than at 1m (O(levels x 3600)),
+    so callers want to know and log when it ran.
+    """
+    base = _prepare_base(df_raw)
+    out = _grid_pairs(base, band, bucket_ms, all_buckets_from_base)
+    if out is not None:
+        return out, False
+    agg, keys = _agg_keys(base, bucket_ms)
+    return _decode(_grid_dense(agg, keys)), True
+
+
+def reconstruct_state_sparse(df_raw: pl.DataFrame, band: float = 0.003,
+                             bucket_ms: int = 60000,
+                             all_buckets_from_base: bool = False) -> pl.DataFrame:
     """Memory-bounded variant of :func:`reconstruct_state` (sparse).
 
     Materializes only the (level, bucket) pairs inside each bucket's
-    provably-safe window (~12% of the dense grid on real hours) and falls
+    provably-safe window (~12% of the dense grid on real hours at 1m) and falls
     back to the dense path whenever the post-hoc self-check cannot confirm
     the bounds -- so the output equals the dense reconstruction for every
     band-level row, or the hour is rebuilt densely.
+
+    For 1s use bucket_ms=1000, all_buckets_from_base=True. Note the dense
+    fallback is sized for 1m; at 1s a fallback means an OOM-risk grid.
     """
-    base = _prepare_base(df_raw)
-    out = _grid_pairs(base, band)
-    if out is not None:
-        return out
-    agg, keys = _agg_keys(base)
-    return _decode(_grid_dense(agg, keys))
+    return reconstruct_state_sparse_checked(
+        df_raw, band=band, bucket_ms=bucket_ms,
+        all_buckets_from_base=all_buckets_from_base)[0]

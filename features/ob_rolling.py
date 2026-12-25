@@ -36,11 +36,11 @@ def log(msg: str) -> None:
     print(f"[{time.time() - T:7.1f}s] {msg}", flush=True)
 
 
-def _reindex(df: pl.DataFrame) -> pl.DataFrame:
-    """补齐到连续分钟网格，缺分钟行 ob_* 全 null 并标记。"""
+def _reindex(df: pl.DataFrame, step_ms: int = 60_000) -> pl.DataFrame:
+    """补齐到连续网格（默认 1m；1s 细粒度传 step_ms=1000），缺行 ob_* 全 null 并标记。"""
     lo, hi = int(df["close_time"].min()), int(df["close_time"].max())
     grid = pl.DataFrame({
-        "close_time": pl.int_range(lo, hi + 1, 60_000, dtype=pl.Int64, eager=True)
+        "close_time": pl.int_range(lo, hi + 1, step_ms, dtype=pl.Int64, eager=True)
     })
     out = grid.join(df.sort("close_time"), on="close_time", how="left")
     return out.with_columns(

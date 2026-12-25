@@ -10,7 +10,8 @@ Unit tests for orderbook/ob_reconstruct.py
 import polars as pl
 
 from ob_reconstruct import (_grid_pairs, _prepare_base, reconstruct_state,
-                            reconstruct_state_sparse)
+                            reconstruct_state_sparse,
+                            reconstruct_state_sparse_checked)
 
 T0 = 1700000040000  # 60000 的整数倍，一个整点边界
 BAND = 0.003
@@ -303,3 +304,60 @@ def test_sparse_ignores_non_final_wild_prices():
         d = _band_rows(dense, row["bucket"], row["mid"], BAND)
         s = _band_rows(sparse, row["bucket"], row["mid"], BAND)
         assert s.equals(d), f"bucket {row['bucket']} mismatch with a wild price present"
+
+
+# ------------------------------------------------- 1s 细粒度参数化回归
+
+def test_sparse_1s_keeps_cancel_only_second_and_matches_dense():
+    """1s 桶：只有 qty=0 撤单的秒也必须保留；无事件的秒不出现；sparse == dense。
+
+    1s 稀疏重建必须传 bucket_ms=1000, all_buckets_from_base=True——只取
+    qty>0 事件桶会让「只有撤单的秒」整秒丢失（2026-12-25 benchmark 发现）。
+    """
+    events = [
+        (T0, "snapshot", "bid", 100.1, 5.0),
+        (T0, "snapshot", "bid", 100.0, 3.0),
+        (T0, "snapshot", "bid", 99.9, 2.0),
+        (T0, "snapshot", "ask", 100.5, 4.0),
+        (T0, "snapshot", "ask", 100.6, 3.0),
+        (T0, "snapshot", "ask", 100.7, 2.0),
+        (T0 + 100, "update", "bid", 100.1, 6.0),
+        # 第 2 秒（T0+1000 桶）只有一条撤单
+        (T0 + 1500, "update", "bid", 100.0, 0.0),
+        # 第 3 秒（T0+2000 桶）没有任何事件
+        (T0 + 3200, "update", "ask", 100.5, 7.0),
+    ]
+    df = _df(events)
+    dense = reconstruct_state(df, bucket_ms=1000)
+    sparse = reconstruct_state_sparse(
+        df, band=BAND, bucket_ms=1000, all_buckets_from_base=True)
+    b_dense = sorted(dense["bucket"].unique().to_list())
+    b_sparse = sorted(sparse["bucket"].unique().to_list())
+    assert b_dense == [T0, T0 + 1000, T0 + 3000]
+    assert b_sparse == b_dense, "cancel-only second lost in sparse 1s buckets"
+    assert T0 + 2000 not in b_sparse
+    # 撤单秒的状态：100.0 已删除，100.1 保持 6.0
+    assert _q(dense, "bid", 100.0, T0 + 1000) == 0.0
+    assert _q(sparse, "bid", 100.0, T0 + 1000) == 0.0
+    assert _q(sparse, "bid", 100.1, T0 + 1000) == 6.0
+    # 带内结果逐桶一致
+    for row in _mids(dense):
+        d = _band_rows(dense, row["bucket"], row["mid"], BAND)
+        s = _band_rows(sparse, row["bucket"], row["mid"], BAND)
+        assert d.height > 0
+        assert s.equals(d), f"1s bucket {row['bucket']} mismatch"
+    _, fallback = reconstruct_state_sparse_checked(
+        df, band=BAND, bucket_ms=1000, all_buckets_from_base=True)
+    assert fallback is False
+
+
+def test_sparse_1s_checked_reports_fallback():
+    """单边文件在 1s 下同样回退 dense，checked 版本要如实报告 fallback=True。"""
+    events = [
+        (T0, "snapshot", "bid", 100.0, 5.0),
+        (T0 + 100, "update", "bid", 99.0, 3.0),
+    ]
+    out, fallback = reconstruct_state_sparse_checked(
+        _df(events), band=BAND, bucket_ms=1000, all_buckets_from_base=True)
+    assert fallback is True
+    assert out.equals(reconstruct_state(_df(events), bucket_ms=1000))
