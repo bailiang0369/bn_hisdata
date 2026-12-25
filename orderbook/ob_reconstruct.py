@@ -308,8 +308,20 @@ def _grid_pairs(base: pl.DataFrame, band: float, bucket_ms: int = 60000,
         return None
     t = time.perf_counter()
     left = pairs.sort(["sc", "px", "bucket"])
-    merged = (_asof_ffill(left, agg) if os.environ.get("OB_ASOF") == "ffill"
-              else _asof(left, agg))
+    asof_mode = os.environ.get("OB_ASOF", "asof")
+    if asof_mode == "both":
+        m1 = _asof(left, agg)
+        m2 = _asof_ffill(left, agg)
+        j = m1.join(m2, on=["sc", "px", "bucket"], how="full", suffix="_f", coalesce=True)
+        n_diff = j.filter(
+            (pl.col("q") != pl.col("q_f"))
+            & pl.col("q").is_not_null() & pl.col("q_f").is_not_null()).height
+        n_null = j.filter(pl.col("q").is_null() != pl.col("q_f").is_null()).height
+        print(f"[ASOF_DEBUG] left={left.height:,} agg={agg.height:,} "
+              f"q_diff={n_diff:,} null_diff={n_null:,}", flush=True)
+        merged = m1
+    else:
+        merged = _asof_ffill(left, agg) if asof_mode == "ffill" else _asof(left, agg)
     if timings is not None:
         timings["asof"] = time.perf_counter() - t
     t = time.perf_counter()
