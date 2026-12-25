@@ -9,7 +9,7 @@ Unit tests for orderbook/ob_reconstruct.py
 """
 import polars as pl
 
-from ob_reconstruct import (_asof, _asof_ffill, _grid_pairs, _prepare_base,
+from ob_reconstruct import (_grid_pairs, _prepare_base,
                             reconstruct_state, reconstruct_state_sparse,
                             reconstruct_state_sparse_checked)
 
@@ -349,33 +349,6 @@ def test_sparse_1s_keeps_cancel_only_second_and_matches_dense():
     _, fallback = reconstruct_state_sparse_checked(
         df, band=BAND, bucket_ms=1000, all_buckets_from_base=True)
     assert fallback is False
-
-
-def test_asof_ffill_equals_hash_asof():
-    """sort+forward_fill 的 asof 替代实现与 join_asof(backward) 逐位一致。"""
-    agg = pl.DataFrame({
-        "sc": [0, 0, 0, 1, 1, 1],
-        "px": [100.0, 100.0, 99.0, 101.0, 101.0, 102.0],
-        "bucket": [0, 3, 1, 0, 2, 0],
-        "q": [5.0, 7.0, 2.0, 4.0, 0.0, 9.0],
-    })
-    left = pl.DataFrame({
-        "sc": [0, 0, 0, 0, 1, 1, 1, 1],
-        "px": [100.0, 100.0, 100.0, 99.0, 101.0, 101.0, 101.0, 102.0],
-        "bucket": [0, 1, 4, 2, 0, 1, 3, 2],
-    }).sort(["sc", "px", "bucket"])
-    assert _asof_ffill(left, agg).equals(_asof(left, agg))
-    # 真实事件流上整份 sparse 输出也须一致
-    import os
-    df = _df(_swing_events())
-    base = _prepare_base(df)
-    ref = _grid_pairs(base, BAND, all_buckets_from_base=True)
-    os.environ["OB_ASOF"] = "ffill"
-    try:
-        got = _grid_pairs(base, BAND, all_buckets_from_base=True)
-    finally:
-        os.environ.pop("OB_ASOF", None)
-    assert got.equals(ref)
 
 
 def test_sparse_1s_checked_reports_fallback():

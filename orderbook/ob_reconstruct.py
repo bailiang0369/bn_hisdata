@@ -22,7 +22,6 @@ Two expansion strategies (2026-10-21):
     the dense path whenever the bound cannot be confirmed -- the fast path
     is either provably equivalent to dense or unused.
 """
-import os
 import time
 import warnings
 
@@ -188,31 +187,6 @@ def _asof(left_sorted: pl.DataFrame, agg: pl.DataFrame) -> pl.DataFrame:
         )
 
 
-def _asof_ffill(left_sorted: pl.DataFrame, agg: pl.DataFrame) -> pl.DataFrame:
-    """Backward asof via sort + group-boundary-guarded forward_fill (no hash-asof).
-
-    `left_sorted` has (sc, px, bucket); `agg` has (sc, px, bucket, q).
-    Concatenate agg rows (flagged _p=False, sorted before pairs at the same
-    bucket) with pair rows (_p=True), sort by (sc, px, bucket, _p), then
-    forward_fill q inside each (sc, px) run -- nulling q on the first row of
-    every group prevents leakage across levels. Exactly equivalent to
-    join_asof(strategy="backward", by=["sc", "px"]), but a linear scan instead
-    of a 37M-row hash-group asof.
-    """
-    n = left_sorted.height
-    a = agg.select(["sc", "px", "bucket", "q"]).with_columns(pl.lit(False).alias("_p"))
-    b = left_sorted.select(["sc", "px", "bucket"]).with_columns(
-        pl.lit(None, dtype=agg.schema["q"]).alias("q"), pl.lit(True).alias("_p"))
-    both = pl.concat([a, b], how="vertical").sort(["sc", "px", "bucket", "_p"])
-    new_grp = (pl.col("sc") != pl.col("sc").shift(1)) | (pl.col("px") != pl.col("px").shift(1))
-    filled = both.with_columns(
-        pl.when(new_grp & pl.col("_p")).then(None).otherwise(pl.col("q")).alias("_q")
-    ).with_columns(pl.col("_q").forward_fill().alias("q"))
-    out = filled.filter(pl.col("_p")).select(["sc", "px", "bucket", "q"])
-    assert out.height == n, (out.height, n)
-    return out
-
-
 def _decode(merged: pl.DataFrame) -> pl.DataFrame:
     """q -> Float32 + sc -> side string, canonical column order."""
     return merged.with_columns([
@@ -308,29 +282,7 @@ def _grid_pairs(base: pl.DataFrame, band: float, bucket_ms: int = 60000,
         return None
     t = time.perf_counter()
     left = pairs.sort(["sc", "px", "bucket"])
-    asof_mode = os.environ.get("OB_ASOF", "asof")
-    if asof_mode == "both":
-        m1 = _asof(left, agg)
-        m2 = _asof_ffill(left, agg)
-        j = m1.join(m2, on=["sc", "px", "bucket"], how="full", suffix="_f", coalesce=True)
-        n_diff = j.filter(
-            (pl.col("q") != pl.col("q_f"))
-            & pl.col("q").is_not_null() & pl.col("q_f").is_not_null()).height
-        n_null = j.filter(pl.col("q").is_null() != pl.col("q_f").is_null()).height
-        only_m1 = j.filter(pl.col("q").is_null() & pl.col("q_f").is_not_null())
-        only_m2 = j.filter(pl.col("q_f").is_null() & pl.col("q").is_not_null())
-        print(f"[ASOF_DEBUG] left={left.height:,} agg={agg.height:,} "
-              f"q_diff={n_diff:,} null_diff={n_null:,} "
-              f"null_in_asof={int(m1['q'].null_count()):,} "
-              f"null_in_ffill={int(m2['q'].null_count()):,} "
-              f"only_asof_null={only_m1.height:,} only_ffill_null={only_m2.height:,}", flush=True)
-        if only_m1.height:
-            print(f"[ASOF_DEBUG] sample only_asof_null: {only_m1.head(5).to_dicts()}", flush=True)
-        if only_m2.height:
-            print(f"[ASOF_DEBUG] sample only_ffill_null: {only_m2.head(5).to_dicts()}", flush=True)
-        merged = m1
-    else:
-        merged = _asof_ffill(left, agg) if asof_mode == "ffill" else _asof(left, agg)
+    merged = _asof(left, agg)
     if timings is not None:
         timings["asof"] = time.perf_counter() - t
     t = time.perf_counter()
