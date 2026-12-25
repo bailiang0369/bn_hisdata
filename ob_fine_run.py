@@ -337,8 +337,15 @@ def main() -> int:
             return 1
         if dest.parent != out_dir:
             dest.replace(out_dir / fname)
-        size_mb = (out_dir / fname).stat().st_size / 1e6
-        log(f"拉回 {fname}: {size_mb:.1f} MB")
+        # kaggle kernels output 会顺带下回 <slug>.log 等内核输出附属文件，不能进 Dataset
+        for extra in list(out_dir.glob("*.log")) + list(out_dir.glob("__results__.html")):
+            extra.unlink()
+        dest = out_dir / fname
+        info = pl.scan_parquet(dest).select(
+            pl.len().alias("rows"), pl.lit(len(pl.scan_parquet(dest).collect_schema())).alias("cols")
+        ).collect().to_dicts()[0]
+        size_mb = dest.stat().st_size / 1e6
+        log(f"拉回 {fname}: {size_mb:.1f} MB, rows={info['rows']:,}, cols={info['cols']}")
         if keep_existing and not _seed_existing(out_dir, DATASET):
             log("ERROR 线上现有月度文件未全部拉回 staging，拒绝发布")
             return 1
