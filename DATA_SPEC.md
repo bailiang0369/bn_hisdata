@@ -54,7 +54,9 @@ L2；列名/公式与 1m `ob_v8` futures 块同义，91 列 = `close_time` + 90 
 + 顶层 Kaggle 入口 `ob_fine_run.py`（`PROJECTS["obfine1s"]`，逐小时拉 R2 流式处理，月度文件
 `ob_v8_{SYMBOL}_1s_{YYYY-MM}.parquet` → `byh850515/ob-fine-1s`，seeding 失败拒绝发布）。
 2026-12-25 12 小时 smoke 通过：0 fallback、~14.7s/小时（重建 ~12s、band+agg ~2s）、
-缺秒 0、10.2MB/12h（约 0.6GB/月）。
+缺秒 0、10.2MB/12h。首月 2026-09 BTCUSDT futures 已发布到 `byh850515/ob-fine-1s`：
+`ob_v8_BTCUSDT_1s_2026-09.parquet`（2,592,001 行 × 91 列、612.8MB，720/720 小时、0 fallback、
+缺秒 3,340、耗时 ~4.06h）。
 
 ## 3. 半衰期约束（写进元信息并由读取端强校验）
 
