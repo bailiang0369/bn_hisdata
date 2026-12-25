@@ -16,6 +16,7 @@
   SYMBOL       默认 BTCUSDT
   EXCHANGE     默认 binance_futures
   MONTH        YYYY-MM（UTC），默认 2026-09
+  MONTHS       逗号分隔的多个月份（如 2026-11,2026-12），逐月顺序执行并增量发布
   BAND         默认 0.003（±0.3% 窄带）
   MAX_HOURS    0=整月（默认）；>0 只处理前 N 小时（smoke，强制不发布）
   FEATSET      默认 ob_v8
@@ -516,7 +517,7 @@ def main() -> int:
         t_cli = time.time()
         hist_mid: list[dict] = []
         for day_iso, hour in slots:
-            day = day_iso[:10]
+            day = ddate.fromisoformat(day_iso)
             if time.time() - t_cli > 1500:
                 log("刷新 R2 凭据")
                 cl, bucket_name = make_client(api_key)
@@ -605,4 +606,19 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    _months = [x.strip() for x in os.environ.get("MONTHS", "").split(",") if x.strip()]
+    if len(_months) > 1:
+        _rc = 0
+        for _i, _m in enumerate(_months, 1):
+            os.environ["MONTH"] = _m
+            log(f"=== MONTHS batch {_i}/{len(_months)}: {_m} ===")
+            try:
+                _r = main()
+            except SystemExit as _e:
+                _r = int(_e.code or 0)
+            if _r != 0:
+                log(f"MONTH {_m} FAILED rc={_r}，停止后续月份")
+                _rc = _r
+                break
+        raise SystemExit(_rc)
     raise SystemExit(main())
