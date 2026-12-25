@@ -305,6 +305,7 @@ def main() -> int:
     featset = os.environ.get("FEATSET", "ob_v8")
     keep_existing = os.environ.get("KEEP_EXISTING", "1") == "1"
     publish = os.environ.get("PUBLISH", "1") == "1"
+    profile = os.environ.get("PROFILE", "0") == "1"
     out_dir = Path(os.environ.get("OUT_DIR", "/kaggle/working/ob_fine"))
     recover_from = os.environ.get("RECOVER_FROM", "").strip()
     if max_hours > 0 and publish:
@@ -384,7 +385,8 @@ def main() -> int:
                 continue
             try:
                 df_raw = pl.read_parquet(p, columns=REQUIRED_COLS)
-                res = ofine.process_hour(df_raw, band=band, hist_mid=hist_mid)
+                res = ofine.process_hour(df_raw, band=band, hist_mid=hist_mid,
+                                         profile=profile)
                 del df_raw
             finally:
                 drop(p)
@@ -408,6 +410,8 @@ def main() -> int:
                 f"agg_rows={res['agg_rows']:,} "
                 f"rec={res['t_rec']}s band={res['t_band']}s agg={res['t_agg']}s "
                 f"total={res['t_total']}s elapsed={time.time() - T0:.0f}s")
+            if profile and res["timings"]:
+                log(f"    PROFILE {day} {hour:02d}: {res['timings']}")
             if done % 24 == 0:
                 log(f"progress {done}/{total_hours} hours, missing={miss}, "
                     f"fallback={fallback_n}, l1_rows={sum(f.height for f in l1_frames):,}, "

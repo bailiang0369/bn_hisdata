@@ -22,6 +22,7 @@ Two expansion strategies (2026-10-21):
     the dense path whenever the bound cannot be confirmed -- the fast path
     is either provably equivalent to dense or unused.
 """
+import time
 import warnings
 
 import polars as pl
@@ -245,7 +246,8 @@ def _pairs_self_verified(merged: pl.DataFrame, win: pl.DataFrame,
 
 
 def _grid_pairs(base: pl.DataFrame, band: float, bucket_ms: int = 60000,
-                all_buckets_from_base: bool = False) -> pl.DataFrame | None:
+                all_buckets_from_base: bool = False,
+                timings: dict | None = None) -> pl.DataFrame | None:
     """Per-bucket pair expansion (sparse path). Returns None to signal
     "could not prove equivalence -- caller must use the dense path".
 
@@ -254,25 +256,45 @@ def _grid_pairs(base: pl.DataFrame, band: float, bucket_ms: int = 60000,
     per-bucket windows) pre-filters the events so the agg and the key set
     shrink too; it cannot affect rigor because every window is inside it.
     """
+    t = time.perf_counter()
     win = _bucket_windows(base, band, bucket_ms, all_buckets_from_base)
+    if timings is not None:
+        timings["win"] = time.perf_counter() - t
     if win is None:
         return None
     cover_lo, cover_hi = win["lo"].min(), win["hi"].max()
     if cover_lo is None or cover_hi is None:
         return None
+    t = time.perf_counter()
     base_f = base.filter(pl.col("px").is_between(cover_lo, cover_hi))
     agg, keys = _agg_keys(base_f, bucket_ms)
+    if timings is not None:
+        timings["agg_keys"] = time.perf_counter() - t
     if keys.height == 0:
         return None
+    t = time.perf_counter()
     pairs = keys.join_where(
         win, pl.col("px") >= pl.col("lo"), pl.col("px") <= pl.col("hi")
     ).select(["sc", "px", "bucket"])
+    if timings is not None:
+        timings["join_where"] = time.perf_counter() - t
     if pairs.height == 0:
         return None
+    t = time.perf_counter()
     merged = _asof(pairs.sort(["sc", "px", "bucket"]), agg)
-    if not _pairs_self_verified(merged, win, band):
+    if timings is not None:
+        timings["asof"] = time.perf_counter() - t
+    t = time.perf_counter()
+    ok = _pairs_self_verified(merged, win, band)
+    if timings is not None:
+        timings["self_check"] = time.perf_counter() - t
+    if not ok:
         return None
-    return _decode(merged)
+    t = time.perf_counter()
+    out = _decode(merged)
+    if timings is not None:
+        timings["decode"] = time.perf_counter() - t
+    return out
 
 
 def reconstruct_state(df_raw: pl.DataFrame, bucket_ms: int = 60000) -> pl.DataFrame:
@@ -292,18 +314,27 @@ def reconstruct_state(df_raw: pl.DataFrame, bucket_ms: int = 60000) -> pl.DataFr
 def reconstruct_state_sparse_checked(
     df_raw: pl.DataFrame, band: float = 0.003, bucket_ms: int = 60000,
     all_buckets_from_base: bool = False,
+    timings: dict | None = None,
 ) -> tuple[pl.DataFrame, bool]:
     """Same as :func:`reconstruct_state_sparse`, plus a dense-fallback flag.
 
     At 1s the dense fallback grid is far larger than at 1m (O(levels x 3600)),
-    so callers want to know and log when it ran.
+    so callers want to know and log when it ran. Pass ``timings={}`` for
+    per-stage wall-clock profiling (seconds).
     """
+    t = time.perf_counter()
     base = _prepare_base(df_raw)
-    out = _grid_pairs(base, band, bucket_ms, all_buckets_from_base)
+    if timings is not None:
+        timings["base"] = time.perf_counter() - t
+    out = _grid_pairs(base, band, bucket_ms, all_buckets_from_base, timings=timings)
     if out is not None:
         return out, False
+    t = time.perf_counter()
     agg, keys = _agg_keys(base, bucket_ms)
-    return _decode(_grid_dense(agg, keys)), True
+    out = _decode(_grid_dense(agg, keys))
+    if timings is not None:
+        timings["dense_fallback"] = time.perf_counter() - t
+    return out, True
 
 
 def reconstruct_state_sparse(df_raw: pl.DataFrame, band: float = 0.003,

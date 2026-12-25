@@ -114,11 +114,14 @@ def bin_agg_hour(band: pl.DataFrame, sigma: pl.DataFrame,
 
 
 def process_hour(df_raw: pl.DataFrame, band: float, hist_mid: list[dict],
-                 bin_mode: str = of.DEFAULT_BIN_MODE) -> dict:
+                 bin_mode: str = of.DEFAULT_BIN_MODE,
+                 profile: bool = False) -> dict:
     """处理一个小时原始事件流 -> 该小时 L1 特征 + mid + 诊断信息。"""
     t0 = time.time()
+    timings: dict = {} if profile else {}
     merged, fallback = reconstruct_state_sparse_checked(
-        df_raw, band=band, bucket_ms=STEP_MS, all_buckets_from_base=True)
+        df_raw, band=band, bucket_ms=STEP_MS, all_buckets_from_base=True,
+        timings=timings if profile else None)
     t_rec = time.time() - t0
     band_df, mb = band_mid_from_merged(merged, band)
     del merged
@@ -138,6 +141,7 @@ def process_hour(df_raw: pl.DataFrame, band: float, hist_mid: list[dict],
         "t_band": round(t_band, 2),
         "t_agg": round(t_agg, 2),
         "t_total": round(time.time() - t0, 2),
+        "timings": {k: round(v, 2) for k, v in timings.items()},
     }
 
 
