@@ -21,12 +21,14 @@
   FEATSET      默认 ob_v8
   KEEP_EXISTING 1（默认）= 发布前把线上现有月度文件拉回 staging，失败拒绝发布
   PUBLISH      1=发布/更新 Dataset（默认 1；MAX_HOURS>0 时强制 0）
+  WORKERS      并行进程数，默认 1（串行原路径）；>1 时按连续小时分块并行
   OUT_DIR      本地 staging 目录（默认 /kaggle/working/ob_fine）
   CHD_API_KEY  CryptoHFTData R2 凭据（launcher 注入）
 """
 from __future__ import annotations
 
 import json
+import multiprocessing as mp
 import os
 import re
 import subprocess
@@ -36,7 +38,12 @@ from datetime import date as ddate
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import polars as pl
+# Kaggle CPU 通常 4 核：多进程时限制每进程 polars 线程数，避免抢核
+_WORKERS = int(os.environ.get("WORKERS", "1"))
+if _WORKERS > 1 and "POLARS_MAX_THREADS" not in os.environ:
+    os.environ["POLARS_MAX_THREADS"] = str(max(1, 4 // _WORKERS))
+
+import polars as pl  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 for _p in (str(HERE), str(HERE / "orderbook"), str(HERE / "features")):
@@ -138,6 +145,134 @@ def drop(p: Path) -> None:
         p.parent.rmdir()
     except OSError:
         pass
+
+
+# ---------------------------------------------------------------- 多进程分块
+def _prev_slot(day_iso: str, hour: int) -> tuple[str, int]:
+    """返回该小时的前一个小时 (day_iso, hour)，用于 sigma 跨块 warmup。"""
+    if hour > 0:
+        return (day_iso, hour - 1)
+    return ((ddate.fromisoformat(day_iso) - timedelta(days=1)).isoformat(), 23)
+
+
+def _hour_start_ms(day_iso: str, hour: int) -> int:
+    return int(datetime.fromisoformat(day_iso).replace(
+        hour=hour, minute=0, second=0, microsecond=0,
+        tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def _process_chunk(args: tuple) -> dict:
+    """处理一段连续小时，产出该块的 L1 parquet（spawn 子进程入口）。"""
+    (chunk_id, slots, warmup, band, symbol, exchange, api_key,
+     out_dir, profile) = args
+    t_start = time.time()
+    cl, bucket_name = make_client(api_key)
+    t_cli = time.time()
+    l1_frames: list[pl.DataFrame] = []
+    hist_mid: list[dict] = []
+    done = miss = fallback_n = 0
+    rows_mid = rows_band = rows_agg = 0
+
+    # 块首小时需要前 30 分钟的 mid 作为 sigma 历史；多算前一小时的 mid 即可
+    # （mid 不依赖 hist_mid，取尾部 32 分钟与串行路径逐位等价）。
+    if warmup is not None:
+        cut = _hour_start_ms(*slots[0]) - 32 * 60_000
+        wd, wh = warmup
+        p = fetch_hour(cl, bucket_name, wd, wh, exchange, symbol)
+        if p is not None:
+            try:
+                df_raw = pl.read_parquet(p, columns=REQUIRED_COLS)
+                res = ofine.process_hour(df_raw, band=band, hist_mid=[])
+                del df_raw
+            finally:
+                drop(p)
+            hist_mid = [r for r in res["mid"].to_dicts() if r["bucket"] >= cut]
+            del res
+
+    for day_iso, hour in slots:
+        if time.time() - t_cli > 1500:
+            cl, bucket_name = make_client(api_key)
+            t_cli = time.time()
+        p = fetch_hour(cl, bucket_name, day_iso, hour, exchange, symbol)
+        if p is None:
+            miss += 1
+            continue
+        try:
+            df_raw = pl.read_parquet(p, columns=REQUIRED_COLS)
+            res = ofine.process_hour(df_raw, band=band, hist_mid=hist_mid,
+                                     profile=profile)
+            del df_raw
+        finally:
+            drop(p)
+        if res["l1"].height == 0:
+            continue
+        l1_frames.append(res["l1"])
+        hist_mid.extend(res["mid"].to_dicts())
+        cut = _hour_start_ms(day_iso, hour) + 3_600_000 - 32 * 60_000
+        hist_mid = [r for r in hist_mid if r["bucket"] >= cut]
+        done += 1
+        fallback_n += int(res["fallback"])
+        rows_mid += res["mid_rows"]
+        rows_band += res["band_rows"]
+        rows_agg += res["agg_rows"]
+        log(f"[w{chunk_id}] {day_iso} {hour:02d} done={done}/{len(slots)} "
+            f"missing={miss} fallback={fallback_n} rec={res['t_rec']}s "
+            f"band={res['t_band']}s agg={res['t_agg']}s "
+            f"total={res['t_total']}s wt={time.time() - t_start:.0f}s")
+        if profile and res["timings"]:
+            log(f"    PROFILE w{chunk_id} {day_iso} {hour:02d}: {res['timings']}")
+
+    if not l1_frames:
+        raise RuntimeError(f"chunk {chunk_id} 没有产出 L1（missing={miss}）")
+    cdir = Path(out_dir) / "chunks"
+    cdir.mkdir(parents=True, exist_ok=True)
+    cpath = cdir / f"chunk_{chunk_id:02d}.parquet"
+    l1 = pl.concat(l1_frames, how="vertical_relaxed")
+    del l1_frames
+    l1.write_parquet(cpath, compression="zstd", compression_level=3)
+    return {"chunk": chunk_id, "hours": done, "missing": miss,
+            "fallback": fallback_n, "rows_mid": rows_mid,
+            "rows_band": rows_band, "rows_agg": rows_agg,
+            "l1_rows": l1.height, "path": str(cpath),
+            "wall_s": round(time.time() - t_start, 1)}
+
+
+def _run_parallel(slots: list[tuple[str, int]], workers: int, band: float,
+                  symbol: str, exchange: str, api_key: str,
+                  out_dir: Path, profile: bool) -> tuple[list[pl.DataFrame], dict]:
+    """按连续小时切块并行处理，返回汇总的 L1 帧与计数。"""
+    n = len(slots)
+    n_chunks = max(workers, min(workers * 2, n))
+    chunk_size = (n + n_chunks - 1) // n_chunks
+    plan = []
+    for i in range(0, n, chunk_size):
+        part = slots[i:i + chunk_size]
+        warmup = None if i == 0 else _prev_slot(*part[0])
+        plan.append((len(plan), part, warmup, band, symbol, exchange,
+                     api_key, str(out_dir), profile))
+    log(f"parallel workers={workers} chunks={len(plan)} "
+        f"sizes={[len(p[1]) for p in plan]}")
+    # Kaggle script kernel 由 nbconvert/ipynb 执行，spawn 重导入 __main__ 会丢函数；
+    # fork 前尚未做过任何 polars 计算，安全继承父进程的模块与函数。
+    ctx_name = "fork" if "fork" in mp.get_all_start_methods() else "spawn"
+    with mp.get_context(ctx_name).Pool(processes=workers) as pool:
+        summaries = pool.map(_process_chunk, plan)
+    for s in summaries:
+        log(f"[chunk {s['chunk']}] hours={s['hours']} missing={s['missing']} "
+            f"fallback={s['fallback']} l1_rows={s['l1_rows']:,} "
+            f"wall={s['wall_s']}s")
+    frames = [pl.read_parquet(s["path"]) for s in summaries]
+    # 清掉中间 chunk 文件，避免 datasets version 把 ~600MB 重复上传
+    for s in summaries:
+        Path(s["path"]).unlink(missing_ok=True)
+    try:
+        (Path(out_dir) / "chunks").rmdir()
+    except OSError:
+        pass
+    counter = {k: sum(s[k] for s in summaries)
+               for k in ("hours", "missing", "fallback", "rows_mid",
+                         "rows_band", "rows_agg")}
+    return frames, counter
 
 
 # ---------------------------------------------------------------- Dataset 发布
@@ -306,6 +441,7 @@ def main() -> int:
     keep_existing = os.environ.get("KEEP_EXISTING", "1") == "1"
     publish = os.environ.get("PUBLISH", "1") == "1"
     profile = os.environ.get("PROFILE", "0") == "1"
+    workers = max(1, _WORKERS)
     out_dir = Path(os.environ.get("OUT_DIR", "/kaggle/working/ob_fine"))
     recover_from = os.environ.get("RECOVER_FROM", "").strip()
     if max_hours > 0 and publish:
@@ -320,6 +456,7 @@ def main() -> int:
     fname = f"{featset}_{symbol}_1s_{month}.parquet"
     log(f"ob_fine {exchange} {symbol} {month} days={len(days)} band={band} "
         f"max_hours={max_hours or 'all'} publish={publish} keep_existing={keep_existing} "
+        f"workers={workers} polars_threads={os.environ.get('POLARS_MAX_THREADS', 'auto')} "
         f"out={out_dir} dataset={DATASET} file={fname}"
         + (f" RECOVER_FROM={recover_from}" if recover_from else ""))
 
@@ -362,24 +499,29 @@ def main() -> int:
     if not api_key:
         raise SystemExit("缺 CHD_API_KEY（.codebuddy/settings.json → launcher 注入）")
 
-    cl, bucket_name = make_client(api_key)
-    t_cli = time.time()
+    slots = [(day.isoformat(), hour) for day in days for hour in range(24)]
+    if max_hours > 0:
+        slots = slots[:max_hours]
     l1_frames: list[pl.DataFrame] = []
-    hist_mid: list[dict] = []
     done = miss = fallback_n = 0
     rows_mid = rows_band = rows_agg = 0
 
-    for day in days:
-        if max_hours and done >= max_hours:
-            break
-        for hour in range(24):
-            if max_hours and done >= max_hours:
-                break
+    if workers > 1:
+        l1_frames, c = _run_parallel(slots, workers, band, symbol, exchange,
+                                     api_key, out_dir, profile)
+        done, miss, fallback_n = c["hours"], c["missing"], c["fallback"]
+        rows_mid, rows_band, rows_agg = c["rows_mid"], c["rows_band"], c["rows_agg"]
+    else:
+        cl, bucket_name = make_client(api_key)
+        t_cli = time.time()
+        hist_mid: list[dict] = []
+        for day_iso, hour in slots:
+            day = day_iso[:10]
             if time.time() - t_cli > 1500:
                 log("刷新 R2 凭据")
                 cl, bucket_name = make_client(api_key)
                 t_cli = time.time()
-            p = fetch_hour(cl, bucket_name, day.isoformat(), hour, exchange, symbol)
+            p = fetch_hour(cl, bucket_name, day_iso, hour, exchange, symbol)
             if p is None:
                 miss += 1
                 continue
