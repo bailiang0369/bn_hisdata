@@ -199,9 +199,12 @@ def _seed_existing(out_dir: Path, dataset: str) -> bool:
 
 
 def write_metadata(out_dir: Path, files: list[Path], dataset: str = DATASET) -> Path:
+    # Kaggle Dataset title 限制 6~50 字符（2026-12-25 首月发布因 53 字符踩坑）
+    title = "Binance 1s Orderbook Features (ob_v8)"
+    assert 6 <= len(title) <= 50, len(title)
     meta = {
         "id": dataset,
-        "title": "Binance 1s Orderbook Features (ob_v8, 1s granularity)",
+        "title": title,
         "licenses": [{"name": "CC0-1.0"}],
         "resources": [
             {"path": p.name,
@@ -222,6 +225,18 @@ def publish_dataset(out_dir: Path, files: list[Path], dataset: str = DATASET,
                     message: str = "") -> None:
     """创建或更新公开 Kaggle Dataset（parquet 保持原样，不转 CSV）。"""
     write_metadata(out_dir, files, dataset)
+    exists = _list_existing_files(dataset)
+    # 首次发布直接 create：先跑 version 会把 ~600MB 无谓地上传两遍
+    if exists == []:
+        r = subprocess.run(["kaggle", "datasets", "create", "-p", str(out_dir), "-u"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        out = (r.stdout + "\n" + r.stderr).strip()
+        if r.returncode == 0:
+            log(f"[kaggle] create OK: {dataset}")
+            return
+        raise SystemExit(f"kaggle datasets create failed rc={r.returncode}: {out[-800:]}")
+    if exists is None:
+        raise SystemExit("无法确认 Dataset 状态，拒绝发布")
     cmd = ["kaggle", "datasets", "version", "-p", str(out_dir), "-m",
            message or f"update {datetime.now(timezone.utc).date()}"]
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
@@ -282,8 +297,6 @@ def main() -> int:
     except Exception:
         pass
     api_key = os.environ.get("CHD_API_KEY", "")
-    if not api_key:
-        raise SystemExit("缺 CHD_API_KEY（.codebuddy/settings.json → launcher 注入）")
     symbol = os.environ.get("SYMBOL", "BTCUSDT")
     exchange = os.environ.get("EXCHANGE", "binance_futures")
     month = os.environ.get("MONTH", "2026-09")
@@ -293,6 +306,7 @@ def main() -> int:
     keep_existing = os.environ.get("KEEP_EXISTING", "1") == "1"
     publish = os.environ.get("PUBLISH", "1") == "1"
     out_dir = Path(os.environ.get("OUT_DIR", "/kaggle/working/ob_fine"))
+    recover_from = os.environ.get("RECOVER_FROM", "").strip()
     if max_hours > 0 and publish:
         log(f"MAX_HOURS={max_hours} 是 smoke 模式，强制不发布（PUBLISH=1 被忽略）")
         publish = False
@@ -305,7 +319,40 @@ def main() -> int:
     fname = f"{featset}_{symbol}_1s_{month}.parquet"
     log(f"ob_fine {exchange} {symbol} {month} days={len(days)} band={band} "
         f"max_hours={max_hours or 'all'} publish={publish} keep_existing={keep_existing} "
-        f"out={out_dir} dataset={DATASET} file={fname}")
+        f"out={out_dir} dataset={DATASET} file={fname}"
+        + (f" RECOVER_FROM={recover_from}" if recover_from else ""))
+
+    if recover_from:
+        # 复活路径：数据已算好留在旧 kernel output 里，只拉回这个 parquet 并发布，
+        # 避免为一次发布失误（如 metadata title 超长）重跑数小时。
+        out_dir.mkdir(parents=True, exist_ok=True)
+        r = subprocess.run(
+            ["kaggle", "kernels", "output", recover_from,
+             "--file-pattern", re.escape(fname), "-p", str(out_dir), "-q"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
+        out = ((r.stdout or "") + "\n" + (r.stderr or "")).strip()
+        dest = next(out_dir.rglob(fname), None)
+        if r.returncode != 0 or dest is None or dest.stat().st_size == 0:
+            log(f"ERROR 拉回 kernel output 失败 rc={r.returncode}: {out[-600:]}")
+            return 1
+        if dest.parent != out_dir:
+            dest.replace(out_dir / fname)
+        size_mb = (out_dir / fname).stat().st_size / 1e6
+        log(f"拉回 {fname}: {size_mb:.1f} MB")
+        if keep_existing and not _seed_existing(out_dir, DATASET):
+            log("ERROR 线上现有月度文件未全部拉回 staging，拒绝发布")
+            return 1
+        files = sorted(out_dir.glob("*_1s_*.parquet"))
+        if not files:
+            log("ERROR staging 没有 parquet，拒绝发布")
+            return 1
+        publish_dataset(out_dir, files, DATASET,
+                        f"ob-fine-1s {featset} {symbol} {month} ({size_mb:.1f} MB)")
+        log("DONE")
+        return 0
+
+    if not api_key:
+        raise SystemExit("缺 CHD_API_KEY（.codebuddy/settings.json → launcher 注入）")
 
     cl, bucket_name = make_client(api_key)
     t_cli = time.time()
