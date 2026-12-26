@@ -63,6 +63,11 @@ R2 原始小时文件覆盖 2025-07~2026-12（`binance_futures/BTCUSDT`）；与
 2026-12-25 实测小时级 2 进程并行（`WORKERS=2` + `POLARS_MAX_THREADS=2`）：12h smoke 与串行
 一致（43,201 行 × 91 列、0 fallback、0 缺秒、10.2MB），但耗时 280s vs 串行约 176s——
 Kaggle CPU 配额下 polars 已吃满核，多进程只增加 warmup 与 chunk 落盘开销，生产默认 `WORKERS=1`。
+2026-12-26 改为多 kernel 并行（每账号最多 5 个并发 batch CPU kernel，每个 4 核/30GB）：
+`obfine1sb1..b5` 纯构建不同月份（`PUBLISH=0`），最后由 `obfine1spub` 用逗号分隔的
+`RECOVER_FROM` 汇总各 kernel output 的月度 parquet 一次性 `datasets version`，避免竞态。
+注意：Kaggle bootstrap 用 `importlib.import_module(entry).main()` 调用入口，多月循环必须在
+`main()` 内，写在 `if __name__ == "__main__"` 里不会执行。
 
 ## 3. 半衰期约束（写进元信息并由读取端强校验）
 
