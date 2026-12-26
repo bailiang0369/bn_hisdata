@@ -64,8 +64,10 @@ R2 原始小时文件覆盖 2025-07~2026-12（`binance_futures/BTCUSDT`）；与
 一致（43,201 行 × 91 列、0 fallback、0 缺秒、10.2MB），但耗时 280s vs 串行约 176s——
 Kaggle CPU 配额下 polars 已吃满核，多进程只增加 warmup 与 chunk 落盘开销，生产默认 `WORKERS=1`。
 2026-12-26 改为多 kernel 并行（每账号最多 5 个并发 batch CPU kernel，每个 4 核/30GB）：
-`obfine1sb1..b5` 纯构建不同月份（`PUBLISH=0`），最后由 `obfine1spub` 用逗号分隔的
+`obfine1sb1..b8` 纯构建不同月份（`PUBLISH=0`），最后由 `obfine1spub` 用逗号分隔的
 `RECOVER_FROM` 汇总各 kernel output 的月度 parquet 一次性 `datasets version`，避免竞态。
+首批 5 个并行 kernel（10 个月：2025-07~2026-02、2026-10~11）全部 AUDIT OK、0 fallback、
+0 缺小时，墙钟约 7.4h（串行需 ~37h）；第二批 3 个 kernel 补 2026-03~08。
 注意：Kaggle bootstrap 用 `importlib.import_module(entry).main()` 调用入口，多月循环必须在
 `main()` 内，写在 `if __name__ == "__main__"` 里不会执行。
 
