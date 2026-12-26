@@ -23,6 +23,7 @@
   KEEP_EXISTING 1（默认）= 发布前把线上现有月度文件拉回 staging，失败拒绝发布
   PUBLISH      1=发布/更新 Dataset（默认 1；MAX_HOURS>0 时强制 0）
   WORKERS      并行进程数，默认 1（串行原路径）；>1 时按连续小时分块并行
+  RECOVER_FROM 逗号分隔的 kernel slug，汇总它们的 *_1s_*.parquet 并发布（不重算）
   OUT_DIR      本地 staging 目录（默认 /kaggle/working/ob_fine）
   CHD_API_KEY  CryptoHFTData R2 凭据（launcher 注入）
 """
@@ -462,29 +463,36 @@ def main() -> int:
         + (f" RECOVER_FROM={recover_from}" if recover_from else ""))
 
     if recover_from:
-        # 复活路径：数据已算好留在旧 kernel output 里，只拉回这个 parquet 并发布，
-        # 避免为一次发布失误（如 metadata title 超长）重跑数小时。
+        # 复活/汇总发布路径：从一个或多个 kernel output 只拉回 *_1s_*.parquet，
+        # 避免为一次发布失误重跑数小时，也避免多 kernel 同时 version 同一 Dataset。
+        slugs = [s.strip() for s in recover_from.split(",") if s.strip()]
         out_dir.mkdir(parents=True, exist_ok=True)
-        r = subprocess.run(
-            ["kaggle", "kernels", "output", recover_from,
-             "--file-pattern", re.escape(fname), "-p", str(out_dir), "-q"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
-        out = ((r.stdout or "") + "\n" + (r.stderr or "")).strip()
-        dest = next(out_dir.rglob(fname), None)
-        if r.returncode != 0 or dest is None or dest.stat().st_size == 0:
-            log(f"ERROR 拉回 kernel output 失败 rc={r.returncode}: {out[-600:]}")
-            return 1
-        if dest.parent != out_dir:
-            dest.replace(out_dir / fname)
-        # kaggle kernels output 会顺带下回 <slug>.log 等内核输出附属文件，不能进 Dataset
-        for extra in list(out_dir.glob("*.log")) + list(out_dir.glob("__results__.html")):
-            extra.unlink()
-        dest = out_dir / fname
-        info = pl.scan_parquet(dest).select(
-            pl.len().alias("rows"), pl.lit(len(pl.scan_parquet(dest).collect_schema())).alias("cols")
-        ).collect().to_dicts()[0]
-        size_mb = dest.stat().st_size / 1e6
-        log(f"拉回 {fname}: {size_mb:.1f} MB, rows={info['rows']:,}, cols={info['cols']}")
+        pattern = re.escape(f"{featset}_{symbol}_1s_") + r".*\.parquet"
+        for slug in slugs:
+            before = {p.name for p in out_dir.glob("*_1s_*.parquet")}
+            r = subprocess.run(
+                ["kaggle", "kernels", "output", slug,
+                 "--file-pattern", pattern, "-p", str(out_dir), "-q"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
+            out = ((r.stdout or "") + "\n" + (r.stderr or "")).strip()
+            got = sorted({p.name for p in out_dir.glob("*_1s_*.parquet")} - before)
+            if r.returncode != 0 or not got:
+                log(f"ERROR 拉回 {slug} output 失败 rc={r.returncode}: {out[-600:]}")
+                return 1
+            # kaggle kernels output 会顺带下回 <slug>.log / __results__.html，不能进 Dataset
+            for extra in list(out_dir.glob("*.log")) + list(out_dir.glob("__results__.html")):
+                extra.unlink()
+            for name in got:
+                dest = out_dir / name
+                info = pl.scan_parquet(dest).select(
+                    pl.len().alias("rows"),
+                    pl.lit(len(pl.scan_parquet(dest).collect_schema())).alias("cols")
+                ).collect().to_dicts()[0]
+                log(f"[{slug}] 拉回 {name}: {dest.stat().st_size / 1e6:.1f} MB, "
+                    f"rows={info['rows']:,}, cols={info['cols']}")
+                if info["cols"] != 91:
+                    log(f"ERROR {name} 列数不是 91，拒绝发布")
+                    return 1
         if keep_existing and not _seed_existing(out_dir, DATASET):
             log("ERROR 线上现有月度文件未全部拉回 staging，拒绝发布")
             return 1
@@ -493,7 +501,7 @@ def main() -> int:
             log("ERROR staging 没有 parquet，拒绝发布")
             return 1
         publish_dataset(out_dir, files, DATASET,
-                        f"ob-fine-1s {featset} {symbol} {month} ({size_mb:.1f} MB)")
+                        f"ob-fine-1s {featset} {symbol}: {len(files)} monthly files")
         log("DONE")
         return 0
 
