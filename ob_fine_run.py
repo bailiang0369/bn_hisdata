@@ -428,7 +428,7 @@ def audit_feat(feat: pl.DataFrame) -> tuple[list[str], dict]:
 
 
 # ---------------------------------------------------------------- 主流程
-def main() -> int:
+def _main_single() -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:
@@ -613,20 +613,24 @@ def main() -> int:
     return 0
 
 
+def main() -> int:
+    """入口：Kaggle bootstrap 以 importlib.import_module(entry).main() 调用，
+    所以多月循环必须放在 main() 里，不能写在 __main__ 块。"""
+    months = [x.strip() for x in os.environ.get("MONTHS", "").split(",") if x.strip()]
+    if len(months) <= 1:
+        return _main_single()
+    for i, m in enumerate(months, 1):
+        os.environ["MONTH"] = m
+        log(f"=== MONTHS batch {i}/{len(months)}: {m} ===")
+        try:
+            r = _main_single()
+        except SystemExit as e:
+            r = int(e.code or 0)
+        if r != 0:
+            log(f"MONTH {m} FAILED rc={r}，停止后续月份")
+            return r
+    return 0
+
+
 if __name__ == "__main__":
-    _months = [x.strip() for x in os.environ.get("MONTHS", "").split(",") if x.strip()]
-    if len(_months) > 1:
-        _rc = 0
-        for _i, _m in enumerate(_months, 1):
-            os.environ["MONTH"] = _m
-            log(f"=== MONTHS batch {_i}/{len(_months)}: {_m} ===")
-            try:
-                _r = main()
-            except SystemExit as _e:
-                _r = int(_e.code or 0)
-            if _r != 0:
-                log(f"MONTH {_m} FAILED rc={_r}，停止后续月份")
-                _rc = _r
-                break
-        raise SystemExit(_rc)
     raise SystemExit(main())
