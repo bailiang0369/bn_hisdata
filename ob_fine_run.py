@@ -475,12 +475,16 @@ def _main_single() -> int:
                  "--file-pattern", pattern, "-p", str(out_dir), "-q"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
             out = ((r.stdout or "") + "\n" + (r.stderr or "")).strip()
+            # kaggle kernels output 可能落在 out_dir 子目录，统一提到顶层
+            for p in list(out_dir.rglob("*_1s_*.parquet")):
+                if p.parent != out_dir:
+                    p.replace(out_dir / p.name)
             got = sorted({p.name for p in out_dir.glob("*_1s_*.parquet")} - before)
             if r.returncode != 0 or not got:
                 log(f"ERROR 拉回 {slug} output 失败 rc={r.returncode}: {out[-600:]}")
                 return 1
             # kaggle kernels output 会顺带下回 <slug>.log / __results__.html，不能进 Dataset
-            for extra in list(out_dir.glob("*.log")) + list(out_dir.glob("__results__.html")):
+            for extra in list(out_dir.rglob("*.log")) + list(out_dir.rglob("__results__.html")):
                 extra.unlink()
             for name in got:
                 dest = out_dir / name
