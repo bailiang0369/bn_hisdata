@@ -92,7 +92,7 @@ def cmp_col(j: pl.DataFrame, col: str, tol_abs: float, tol_rel: float) -> dict:
     a = pl.col(col).cast(pl.Float64)
     b = pl.col(col + "_1m").cast(pl.Float64)
     d = (a - b).abs()
-    denom = pl.col(col + "_1m").cast(pl.Float64).abs().max(1e-6)
+    denom = pl.col(col + "_1m").cast(pl.Float64).abs().clip(lower_bound=1e-6)
     bad = ((a.is_null() != b.is_null())
            | (~a.is_null() & (d > (tol_abs + tol_rel * denom)))).fill_null(False)
     return j.select(
