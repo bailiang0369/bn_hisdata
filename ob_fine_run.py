@@ -184,7 +184,8 @@ def _process_chunk(args: tuple) -> dict:
         if p is not None:
             try:
                 df_raw = pl.read_parquet(p, columns=REQUIRED_COLS)
-                res = ofine.process_hour(df_raw, band=band, hist_mid=[])
+                res = ofine.process_hour(df_raw, band=band, hist_mid=[],
+                                         hour_start_ms=_hour_start_ms(wd, wh))
                 del df_raw
             finally:
                 drop(p)
@@ -202,7 +203,8 @@ def _process_chunk(args: tuple) -> dict:
         try:
             df_raw = pl.read_parquet(p, columns=REQUIRED_COLS)
             res = ofine.process_hour(df_raw, band=band, hist_mid=hist_mid,
-                                     profile=profile)
+                                     profile=profile,
+                                     hour_start_ms=_hour_start_ms(day_iso, hour))
             del df_raw
         finally:
             drop(p)
@@ -538,10 +540,12 @@ def _main_single() -> int:
             if p is None:
                 miss += 1
                 continue
+            hour_start = _hour_start_ms(day_iso, hour)
             try:
                 df_raw = pl.read_parquet(p, columns=REQUIRED_COLS)
                 res = ofine.process_hour(df_raw, band=band, hist_mid=hist_mid,
-                                         profile=profile)
+                                         profile=profile,
+                                         hour_start_ms=hour_start)
                 del df_raw
             finally:
                 drop(p)
@@ -550,8 +554,6 @@ def _main_single() -> int:
             l1_frames.append(res["l1"])
             hour_mid = res["mid"]
             hist_mid.extend(hour_mid.to_dicts())
-            hour_start = int(datetime(day.year, day.month, day.day, hour,
-                                      tzinfo=timezone.utc).timestamp() * 1000)
             # 下一小时只需要前 30 分钟历史（窗口 30m），留 32 分钟余量
             cut = hour_start + 3_600_000 - 32 * 60_000
             hist_mid = [r for r in hist_mid if r["bucket"] >= cut]
