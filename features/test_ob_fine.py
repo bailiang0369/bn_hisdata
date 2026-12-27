@@ -245,3 +245,26 @@ def test_build_l2_1s_requires_continuous_grid():
     assert out.width == 62 + len(L2_NAMES) - 1   # 无 ob_missing（reindex 才加）
     assert out.columns == _expected_l1_names() + [
         c for c in L2_NAMES if c != "ob_missing"]
+
+
+def test_process_hour_drops_leading_snapshot_of_previous_second():
+    """R2 小时文件在整点前带初始快照，落在上一小时最后一秒；hour_start_ms 必须剔除。
+
+    否则月度 unique(close_time, keep="last") 会用限深快照覆盖上一小时末尾的真实盘口。
+    """
+    h0 = T0
+    raw = _raw_events(h0, n_sec=120, gap_sec=-1)
+    # 模拟下一小时文件开头：整点前 110ms 的一条限深快照（只有 1 档）
+    lead = pl.DataFrame({
+        "side": ["bid", "ask"],
+        "price": [str(BASE - 0.05), str(BASE + 0.05)],
+        "quantity": ["1.0", "1.0"],
+        "event_time": [h0 - 110, h0 - 110],
+        "event_type": ["snapshot", "snapshot"],
+    })
+    df = pl.concat([lead, raw], how="vertical")
+    r = process_hour(df, band=BAND, hist_mid=[], hour_start_ms=h0)
+    assert int(r["l1"]["close_time"].min()) == h0 + 1000
+    assert int(r["mid"]["bucket"].min()) == h0
+    assert (r["l1"]["close_time"] % 1000 == 0).all()
+
