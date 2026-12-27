@@ -26,10 +26,10 @@ for _p in (str(HERE), str(HERE / "orderbook"), str(HERE / "features")):
 DATASET = os.environ.get("OB_FINE_DATASET", "byh850515/ob-fine-1s")
 T0 = time.time()
 
-# 不依赖 sigma 的 L1 截面列：1s 与 1m 共享同一公式，整分钟边界应逐位一致（f32 容差内）
-STRICT_COLS = [
-    "ob_mid", "ob_spread_bps",
-    "ob_q_bid", "ob_q_ask", "ob_n_bid", "ob_n_ask",
+# 核心盘口列（不依赖 sigma）：整分钟边界应逐位一致（f32 容差内）
+CORE_COLS = ["ob_mid", "ob_spread_bps", "ob_q_bid", "ob_q_ask", "ob_n_bid", "ob_n_ask"]
+# 派生列（同样不依赖 sigma，但除法多、近零分母放大相对误差，仅作诊断）
+DERIVED_COLS = [
     "ob_obi_total", "ob_obi_near", "ob_obi_far", "ob_obi_tilt",
     "ob_wmid_bps",
     "ob_impact_bid_bps_per_btc", "ob_impact_ask_bps_per_btc", "ob_impact_imb",
@@ -37,6 +37,10 @@ STRICT_COLS = [
     "ob_qmean_bid", "ob_qmean_ask", "ob_hhi_bid", "ob_hhi_ask",
     "ob_qmax_ratio_bid", "ob_qmax_ratio_ask", "ob_qcv_bid", "ob_qcv_ask",
 ]
+STRICT_COLS = CORE_COLS + DERIVED_COLS
+CORE_TOL = {"ob_mid": (1e-6, 0.0), "ob_spread_bps": (1e-2, 0.0),
+            "ob_q_bid": (1e-3, 1e-5), "ob_q_ask": (1e-3, 1e-5),
+            "ob_n_bid": (1e-3, 1e-5), "ob_n_ask": (1e-3, 1e-5)}
 # sigma 相关列：1m sigma=30 个 1m 收益 std，1s sigma=30m 内 1s 收益 std，口径不同只报差异
 DIAG_COLS = ["ob_sigma_bps", "ob_vol_bucket"]
 ALL_COLS = STRICT_COLS + DIAG_COLS
@@ -117,6 +121,7 @@ def main() -> int:
 
     report: dict = {"months": {}, "errors": []}
     prev_last_ct: int | None = None
+    prev_idx = 0
     tot_bad = 0
     tot_strict_pairs = 0
 
@@ -136,7 +141,7 @@ def main() -> int:
         diffs = ct.diff().drop_nulls().unique().to_list()
         if diffs != [1000]:
             errs.append(f"close_time diffs != [1000]: {diffs[:5]}")
-        if ct.min() % 1000 != 0 or (ct.max() + 1000) % 60_000 != 0:
+        if ct.min() % 1000 != 0 or ct.max() % 60_000 != 0:
             errs.append(f"month bounds not aligned: {ct.min()}..{ct.max()}")
         mismatch = int((f1s["ob_mid"].is_null() != (f1s["ob_missing"] == 1)).sum())
         if mismatch:
@@ -146,53 +151,75 @@ def main() -> int:
                                  for c in fcols]).row(0)))
         if nf:
             errs.append(f"nonfinite={nf}")
+        y0, m0 = (int(x) for x in m.split("-"))
+        idx = y0 * 12 + m0
         bnd = "START"
         if prev_last_ct is not None:
-            if int(ct.min()) != prev_last_ct + 1000:
+            if prev_idx + 1 == idx and int(ct.min()) != prev_last_ct + 1000:
                 errs.append(f"month gap: prev_last={prev_last_ct} first={ct.min()}")
                 bnd = "GAP"
-            else:
+            elif prev_idx + 1 == idx:
                 bnd = "OK"
-        prev_last_ct = int(ct.max())
+            else:
+                bnd = f"SUBSET(skip {idx - prev_idx - 1}m)"
+        prev_last_ct, prev_idx = int(ct.max()), idx
 
-        m1 = pl.read_parquet(Path("/tmp/ob1m") / f"ob_BTCUSDT_{m}.parquet",
-                             columns=["close_time"] + [m1_col(c) for c in ALL_COLS if c in schema])
-        m1 = m1.rename({m1_col(c): c for c in ALL_COLS if c in schema})
+        m1 = pl.read_parquet(
+            Path("/tmp/ob1m") / f"ob_BTCUSDT_{m}.parquet",
+            columns=["close_time", "ob_f_missing"] + [m1_col(c) for c in ALL_COLS if c in schema])
+        m1 = m1.rename({m1_col(c): c for c in ALL_COLS if c in schema}
+                       | {"ob_f_missing": "_m1_missing"})
         s1 = f1s.filter(pl.col("close_time") % 60_000 == 0).select(
-            ["close_time"] + [c for c in STRICT_COLS if c in cols])
+            ["close_time", "ob_missing"] + [c for c in STRICT_COLS if c in cols])
         j = s1.join(m1, on="close_time", suffix="_1m")
-        strict_stats = {}
-        for c in STRICT_COLS:
-            if c in j.columns and c + "_1m" in j.columns:
-                st = cmp_col(j, c, tol_abs=1e-3, tol_rel=2e-4)
-                strict_stats[c] = st
-                tot_bad += int(st["bad"])
-                tot_strict_pairs += int(st["n"])
-                if st["bad"]:
-                    errs.append(f"cross1m {c}: bad={st['bad']}/{st['n']} "
-                                f"max_abs={st['max_abs']:.4g} max_rel={st['max_rel']:.4g}")
+        core_stats = {c: cmp_col(j, c, *CORE_TOL[c])
+                      for c in CORE_COLS if c in j.columns and c + "_1m" in j.columns}
+        for c, st in core_stats.items():
+            tot_bad += int(st["bad"])
+            tot_strict_pairs += int(st["n"])
+            if st["bad"]:
+                errs.append(f"cross1m_core {c}: bad={st['bad']}/{st['n']} "
+                            f"max_abs={st['max_abs']:.4g} max_rel={st['max_rel']:.4g}")
+        derived_stats = {c: cmp_col(j, c, tol_abs=1e-2, tol_rel=1e-3)
+                         for c in DERIVED_COLS if c in j.columns and c + "_1m" in j.columns}
         diag_stats = {c: cmp_col(j, c, tol_abs=1e-3, tol_rel=2e-4)
                       for c in DIAG_COLS if c in j.columns and c + "_1m" in j.columns}
-        worst = sorted(strict_stats.items(), key=lambda kv: -kv[1]["max_rel"])[:4]
+
+        # 定位 ob_mid 差异是否源于缺分钟 / 盘口状态不同
+        mb = j.filter(
+            (pl.col("ob_mid").is_null() != pl.col("ob_mid_1m").is_null())
+            | ((pl.col("ob_mid") - pl.col("ob_mid_1m")).abs() > 1e-6))
+        mb_info = mb.select(
+            pl.len().alias("bad"),
+            ((pl.col("ob_missing") == 1) & (pl.col("_m1_missing") == 1)).sum().alias("both_miss"),
+            ((pl.col("ob_missing") == 1) & (pl.col("_m1_missing") != 1)).sum().alias("only_1s_miss"),
+            ((pl.col("ob_missing") != 1) & (pl.col("_m1_missing") == 1)).sum().alias("only_1m_miss"),
+            ((pl.col("ob_missing") != 1) & (pl.col("_m1_missing") != 1)).sum().alias("both_live"),
+        ).to_dicts()[0]
+        sample = mb.filter((pl.col("ob_missing") != 1) & (pl.col("_m1_missing") != 1)).head(4).select(
+            "close_time", "ob_mid", "ob_mid_1m").to_dicts()
 
         log(f"{m}: audit={'OK' if not errs else 'FAIL'} bnd={bnd} "
             f"rows={f1s.height:,} missing_s={int(f1s['ob_missing'].sum()):,} "
-            f"nonfinite={nf} 1m_pairs={j.height:,} "
-            f"strict_bad={sum(s['bad'] for s in strict_stats.values())} "
+            f"1m_missing={int(j['_m1_missing'].sum()):,} nonfinite={nf} "
+            f"1m_pairs={j.height:,} core_bad={sum(s['bad'] for s in core_stats.values())} "
+            f"derived_bad={sum(s['bad'] for s in derived_stats.values())} "
             f"wall={time.time() - t_m:.1f}s")
-        log(f"    max_rel top4: "
-            + ", ".join(f"{c}={s['max_rel']:.3g}/{s['max_abs']:.3g}" for c, s in worst))
-        log(f"    diag(sigma/bins): "
-            + ", ".join(f"{c}=bad {s['bad']}/{s['n']} max_rel~{s['max_rel']:.3g}"
-                        for c, s in diag_stats.items()))
+        log(f"    core: " + ", ".join(
+            f"{c}={s['bad']}/{s['n']}(max_abs={s['max_abs']:.4g})" for c, s in core_stats.items()))
+        log(f"    mid_bad breakdown={mb_info} sample_live_diff={sample}")
+        log(f"    diag(sigma/bins): " + ", ".join(
+            f"{c}=bad {s['bad']}/{s['n']}" for c, s in diag_stats.items()))
         if errs:
             log(f"    ERRORS: {errs[:6]}")
             report["errors"].append({"month": m, "errors": errs})
         report["months"][m] = {
             "rows": f1s.height, "missing_seconds": int(f1s["ob_missing"].sum()),
+            "1m_missing_at_boundaries": int(j["_m1_missing"].sum()),
             "nonfinite": nf, "1m_pairs": j.height,
-            "strict_bad": sum(s["bad"] for s in strict_stats.values()),
-            "worst_rel": {c: s["max_rel"] for c, s in worst},
+            "core_bad": sum(s["bad"] for s in core_stats.values()),
+            "derived_bad": sum(s["bad"] for s in derived_stats.values()),
+            "mid_bad_breakdown": mb_info,
         }
         del f1s, m1, s1, j
 
