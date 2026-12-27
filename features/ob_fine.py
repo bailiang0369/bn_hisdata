@@ -115,8 +115,16 @@ def bin_agg_hour(band: pl.DataFrame, sigma: pl.DataFrame,
 
 def process_hour(df_raw: pl.DataFrame, band: float, hist_mid: list[dict],
                  bin_mode: str = of.DEFAULT_BIN_MODE,
-                 profile: bool = False) -> dict:
-    """处理一个小时原始事件流 -> 该小时 L1 特征 + mid + 诊断信息。"""
+                 profile: bool = False,
+                 hour_start_ms: int | None = None) -> dict:
+    """处理一个小时原始事件流 -> 该小时 L1 特征 + mid + 诊断信息。
+
+    R2 每小时文件在整点前约 100ms 带一条初始快照，落在**上一小时最后一秒**
+    的桶里（bucket = hour_start - 1000, close_time = hour_start）。该快照是
+    限深的，档位数远少于上一小时末尾的真实盘口；若不去重，月度拼接的
+    unique(keep="last") 会让它覆盖上一小时的正确行。传入 hour_start_ms 时
+    丢弃 bucket < hour_start_ms 的越界桶（只保留本小时 [H, H+3600s) 的秒）。
+    """
     t0 = time.time()
     timings: dict = {} if profile else {}
     merged, fallback = reconstruct_state_sparse_checked(
@@ -125,6 +133,9 @@ def process_hour(df_raw: pl.DataFrame, band: float, hist_mid: list[dict],
     t_rec = time.time() - t0
     band_df, mb = band_mid_from_merged(merged, band)
     del merged
+    if hour_start_ms is not None:
+        band_df = band_df.filter(pl.col("bucket") >= hour_start_ms)
+        mb = mb.filter(pl.col("bucket") >= hour_start_ms)
     t_band = time.time() - t0 - t_rec
     sigma = sigma_for_hour(mb, hist_mid)
     bin_agg = bin_agg_hour(band_df, sigma, bin_mode=bin_mode)
