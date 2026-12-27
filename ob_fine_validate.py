@@ -224,6 +224,14 @@ def main() -> int:
         ).to_dicts()[0]
         sample = mb.filter((pl.col("ob_missing") != 1) & (pl.col("_m1_missing") != 1)).head(4).select(
             "close_time", "ob_mid", "ob_mid_1m").to_dicts()
+        if os.environ.get("DIAG_HOUR") and m == os.environ["DIAG_HOUR"]:
+            cols_d = ["close_time", "ob_missing", "_m1_missing"] + [
+                c for c in CORE_COLS if c in j.columns and c + "_1m" in j.columns]
+            badq = j.filter(
+                (pl.col("close_time") % 3_600_000 == 0)
+                & ((pl.col("ob_q_bid") - pl.col("ob_q_bid_1m")).abs() > 1e-3))
+            log("    DIAG_HOUR bad q_bid count=" + str(badq.height)
+                + " sample=" + str(badq.head(5).select(cols_d).to_dicts()))
         # 量化 both_live 的 mid 差异幅度：小差异多为精度/边界，>10bps 才是真实盘口状态分歧
         live_diff = mb.filter((pl.col("ob_missing") != 1) & (pl.col("_m1_missing") != 1)
                               & pl.col("ob_mid").is_not_null() & pl.col("ob_mid_1m").is_not_null())
