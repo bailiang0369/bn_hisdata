@@ -67,7 +67,10 @@ Kaggle CPU 配额下 polars 已吃满核，多进程只增加 warmup 与 chunk �
 `obfine1sb1..b8` 纯构建不同月份（`PUBLISH=0`），最后由 `obfine1spub` 用逗号分隔的
 `RECOVER_FROM` 汇总各 kernel output 的月度 parquet 一次性 `datasets version`，避免竞态。
 首批 5 个并行 kernel（10 个月：2025-07~2026-02、2026-10~11）全部 AUDIT OK、0 fallback、
-0 缺小时，墙钟约 7.4h（串行需 ~37h）；第二批 3 个 kernel 补 2026-03~08。
+0 缺小时，墙钟约 7.4h（串行需 ~37h）；第二批 3 个 kernel 补 2026-03~08，全部 AUDIT OK。
+17 个月（2025-07~2026-11）已构建完毕，经 `obfine1spub` 统一发布到 `byh850515/ob-fine-1s`。
+源端 R2 缺口（以 `ob_missing=1` 保留在连续 1s 网格上）：2026-03 缺 33 小时/13,132 秒、
+2026-04 缺 168 小时/581,793 秒、2026-05 缺 0 小时但 157,300 秒；其余月份缺秒 1.4k~13k。
 注意：Kaggle bootstrap 用 `importlib.import_module(entry).main()` 调用入口，多月循环必须在
 `main()` 内，写在 `if __name__ == "__main__"` 里不会执行。
 
