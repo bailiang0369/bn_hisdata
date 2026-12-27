@@ -55,16 +55,13 @@ def log(msg: str) -> None:
 
 
 def find_1s_files() -> dict[str, Path]:
-    roots = [Path("/kaggle/input/ob-fine-1s")]
-    roots += sorted(Path("/kaggle/input").glob("*/ob_v8_BTCUSDT_1s_*.parquet"))
+    inp = Path("/kaggle/input")
     found: dict[str, Path] = {}
-    for r in roots:
-        if r.is_file():
-            m = r.stem.rsplit("_", 1)[-1]
-            found[m] = r
-        elif r.is_dir():
-            for p in r.glob("ob_v8_BTCUSDT_1s_*.parquet"):
-                found[p.stem.rsplit("_", 1)[-1]] = p
+    if inp.exists():
+        for p in inp.rglob("ob_v8_BTCUSDT_1s_*.parquet"):
+            found[p.stem.rsplit("_", 1)[-1]] = p
+    if not found:
+        log(f"DEBUG /kaggle/input: {[str(p) for p in inp.rglob('*')][:30] if inp.exists() else 'MISSING'}")
     return dict(sorted(found.items()))
 
 
