@@ -76,6 +76,14 @@ def main() -> int:
         log(f"  1s dense @ {last_sec}: rows={q.height} "
             f"bid_max={q.filter(pl.col('side') == 'bid')['px'].max()} "
             f"ask_min={q.filter(pl.col('side') == 'ask')['px'].min()}")
+        # 下一小时文件开头的初始快照会落在上一小时最后一秒的桶里；
+        # 检查本小时首桶（h_start - 1000）是否就是被 keep="last" 覆盖的那一行。
+        first_bucket = h_start - 1000
+        b2_first = s1_band.filter(pl.col("bucket") == first_bucket)
+        log(f"  1s sparse @ first_bucket {first_bucket} (=-1s): "
+            f"band_rows={b2_first.height} "
+            f"q_bid={b2_first.filter(pl.col('side') == 'bid')['q'].sum():.3f} "
+            f"n_bid={b2_first.filter(pl.col('side') == 'bid').height}")
         del raw, m1_band, m1_mid, merged, s1_band, s1_mid, dense
     log("DONE")
     return 0
