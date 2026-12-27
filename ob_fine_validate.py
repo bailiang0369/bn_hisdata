@@ -99,8 +99,10 @@ def cmp_col(j: pl.DataFrame, col: str, tol_abs: float, tol_rel: float) -> dict:
     denom = pl.col(col + "_1m").cast(pl.Float64).abs().clip(lower_bound=1e-6)
     bad = ((a.is_null() != b.is_null())
            | (~a.is_null() & (d > (tol_abs + tol_rel * denom)))).fill_null(False)
+    hb = pl.col("close_time") % 3_600_000 == 0   # 自包含小时文件边界
     return j.select(
         pl.len().alias("n"), bad.sum().alias("bad"),
+        (bad & hb).sum().alias("bad_hour"), (bad & ~hb).sum().alias("bad_other"),
         d.max().alias("max_abs"), (d / denom).max().alias("max_rel"),
     ).to_dicts()[0]
 
@@ -128,6 +130,8 @@ def main() -> int:
     tot_bounds_unaligned = 0
     tot_both_live_mid = 0
     tot_mid_mag = {"<=1tick": 0, "<=1bps": 0, "<=10bps": 0, ">10bps": 0}
+    tot_core_bad_hour = 0
+    tot_core_bad_other = 0
 
     for m in months:
         t_m = time.time()
@@ -196,6 +200,8 @@ def main() -> int:
                       for c in CORE_COLS if c in j.columns and c + "_1m" in j.columns}
         for c, st in core_stats.items():
             tot_bad += int(st["bad"])
+            tot_core_bad_hour += int(st["bad_hour"])
+            tot_core_bad_other += int(st["bad_other"])
             tot_core_pairs += int(st["n"])
             if st["bad"]:
                 log(f"    WARN cross1m_core {c}: bad={st['bad']}/{st['n']} "
@@ -243,7 +249,8 @@ def main() -> int:
             f"derived_bad={sum(s['bad'] for s in derived_stats.values())} "
             f"wall={time.time() - t_m:.1f}s")
         log(f"    core: " + ", ".join(
-            f"{c}={s['bad']}/{s['n']}(max_abs={s['max_abs']:.4g})" for c, s in core_stats.items()))
+            f"{c}={s['bad']}/{s['n']}(hb={s['bad_hour']},other={s['bad_other']},"
+            f"max_abs={s['max_abs']:.4g})" for c, s in core_stats.items()))
         log(f"    mid_bad breakdown={mb_info} mag={tot_mid_mag} sample_live_diff={sample}")
         log(f"    diag(sigma/bins): " + ", ".join(
             f"{c}=bad {s['bad']}/{s['n']}" for c, s in diag_stats.items()))
@@ -264,6 +271,7 @@ def main() -> int:
     log(f"SUMMARY months={len(months)} core_pairs={tot_core_pairs:,} core_bad={tot_bad} "
         f"errors={len(report['errors'])} warnings={len(report['warnings'])} "
         f"source_gap_s={tot_gap_s:,} bounds_unaligned_months={tot_bounds_unaligned} "
+        f"core_bad_hour={tot_core_bad_hour:,} core_bad_other={tot_core_bad_other:,} "
         f"both_live_mid_bad={tot_both_live_mid:,} mag={tot_mid_mag}")
     Path("/kaggle/working/ob_fine_validate.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
