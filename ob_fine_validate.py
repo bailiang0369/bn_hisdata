@@ -225,8 +225,8 @@ def main() -> int:
         sample = mb.filter((pl.col("ob_missing") != 1) & (pl.col("_m1_missing") != 1)).head(4).select(
             "close_time", "ob_mid", "ob_mid_1m").to_dicts()
         if os.environ.get("DIAG_HOUR") and m == os.environ["DIAG_HOUR"]:
-            cols_d = ["close_time", "ob_missing", "_m1_missing"] + [
-                c for c in CORE_COLS if c in j.columns and c + "_1m" in j.columns]
+            cc = [c for c in CORE_COLS if c in j.columns and c + "_1m" in j.columns]
+            cols_d = ["close_time", "ob_missing", "_m1_missing"] + cc + [c + "_1m" for c in cc]
             badq = j.filter(
                 (pl.col("close_time") % 3_600_000 == 0)
                 & ((pl.col("ob_q_bid") - pl.col("ob_q_bid_1m")).abs() > 1e-3))
