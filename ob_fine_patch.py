@@ -112,8 +112,8 @@ def main() -> int:
         )
         new_bnd = (bnd.drop(PATCH_COLS).join(filled, on="close_time", how="left")
                    .with_columns(
-                       pl.when(pl.col("ob_mid").is_not_null() & (pl.col("ob_missing") == 1))
-                       .then(pl.lit(0)).otherwise(pl.col("ob_missing")).alias("ob_missing")))
+                       pl.when(pl.col("ob_mid").is_null()).then(pl.lit(1))
+                       .otherwise(pl.lit(0)).alias("ob_missing")))
         # 保持原列序
         new_bnd = new_bnd.select(cols1s)
         out = pl.concat([rest, new_bnd], how="vertical_relaxed").sort("close_time")
