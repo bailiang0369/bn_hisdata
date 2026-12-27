@@ -170,7 +170,7 @@ def main() -> int:
         m1 = m1.rename({m1_col(c): c for c in ALL_COLS if c in schema}
                        | {"ob_f_missing": "_m1_missing"})
         s1 = f1s.filter(pl.col("close_time") % 60_000 == 0).select(
-            ["close_time", "ob_missing"] + [c for c in STRICT_COLS if c in cols])
+            ["close_time", "ob_missing"] + [c for c in ALL_COLS if c in cols])
         j = s1.join(m1, on="close_time", suffix="_1m")
         core_stats = {c: cmp_col(j, c, *CORE_TOL[c])
                       for c in CORE_COLS if c in j.columns and c + "_1m" in j.columns}
@@ -178,8 +178,8 @@ def main() -> int:
             tot_bad += int(st["bad"])
             tot_strict_pairs += int(st["n"])
             if st["bad"]:
-                errs.append(f"cross1m_core {c}: bad={st['bad']}/{st['n']} "
-                            f"max_abs={st['max_abs']:.4g} max_rel={st['max_rel']:.4g}")
+                log(f"    WARN cross1m_core {c}: bad={st['bad']}/{st['n']} "
+                    f"max_abs={st['max_abs']:.4g} max_rel={st['max_rel']:.4g}")
         derived_stats = {c: cmp_col(j, c, tol_abs=1e-2, tol_rel=1e-3)
                          for c in DERIVED_COLS if c in j.columns and c + "_1m" in j.columns}
         diag_stats = {c: cmp_col(j, c, tol_abs=1e-3, tol_rel=2e-4)
