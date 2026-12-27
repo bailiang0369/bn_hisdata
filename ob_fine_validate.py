@@ -119,11 +119,15 @@ def main() -> int:
     files = download_1s(months, Path("/tmp/ob1s"))
     fetch_1m(months, Path("/tmp/ob1m"))
 
-    report: dict = {"months": {}, "errors": []}
+    report: dict = {"months": {}, "errors": [], "warnings": []}
     prev_last_ct: int | None = None
     prev_idx = 0
     tot_bad = 0
-    tot_strict_pairs = 0
+    tot_core_pairs = 0
+    tot_gap_s = 0
+    tot_bounds_unaligned = 0
+    tot_both_live_mid = 0
+    tot_mid_mag = {"<=1tick": 0, "<=1bps": 0, "<=10bps": 0, ">10bps": 0}
 
     for m in months:
         t_m = time.time()
@@ -141,8 +145,15 @@ def main() -> int:
         diffs = ct.diff().drop_nulls().unique().to_list()
         if diffs != [1000]:
             errs.append(f"close_time diffs != [1000]: {diffs[:5]}")
-        if ct.min() % 1000 != 0 or ct.max() % 60_000 != 0:
-            errs.append(f"month bounds not aligned: {ct.min()}..{ct.max()}")
+        # 行时间戳只对秒对齐做硬门禁；月首/月末不对齐来自源端 R2 小时缺口，记 WARN
+        if ct.min() % 1000 != 0 or ct.max() % 1000 != 0:
+            errs.append(f"close_time not second-aligned: {ct.min()}..{ct.max()}")
+        unaligned = (ct.min() % 60_000 != 0) or (ct.max() % 60_000 != 0)
+        if unaligned:
+            tot_bounds_unaligned += 1
+            warn = f"month bounds unaligned (source gap): {ct.min()}..{ct.max()}"
+            log(f"    WARN {warn}")
+            report["warnings"].append({"month": m, "warning": warn})
         mismatch = int((f1s["ob_mid"].is_null() != (f1s["ob_missing"] == 1)).sum())
         if mismatch:
             errs.append(f"ob_mid/ob_missing mismatch rows={mismatch}")
@@ -155,13 +166,22 @@ def main() -> int:
         idx = y0 * 12 + m0
         bnd = "START"
         if prev_last_ct is not None:
-            if prev_idx + 1 == idx and int(ct.min()) != prev_last_ct + 1000:
-                errs.append(f"month gap: prev_last={prev_last_ct} first={ct.min()}")
-                bnd = "GAP"
-            elif prev_idx + 1 == idx:
-                bnd = "OK"
-            else:
+            # 月度文件与 1m 管线一致：每月首行是上月最后一秒（close_time 重叠 1 行），
+            # 全局拼接时按 close_time 去重；无重叠但严格相邻也可接受。
+            first = int(ct.min())
+            if prev_idx + 1 != idx:
                 bnd = f"SUBSET(skip {idx - prev_idx - 1}m)"
+            elif first == prev_last_ct:
+                bnd = "OK(overlap=1)"
+            elif first == prev_last_ct + 1000:
+                bnd = "OK(contiguous)"
+            else:
+                gap_s = (first - prev_last_ct) // 1000 - 1
+                tot_gap_s += max(gap_s, 0)
+                bnd = f"GAP({gap_s}s)"
+                warn = f"month gap: prev_last={prev_last_ct} first={first} gap_s={gap_s}"
+                log(f"    WARN {warn}")
+                report["warnings"].append({"month": m, "warning": warn})
         prev_last_ct, prev_idx = int(ct.max()), idx
 
         m1 = pl.read_parquet(
@@ -176,7 +196,7 @@ def main() -> int:
                       for c in CORE_COLS if c in j.columns and c + "_1m" in j.columns}
         for c, st in core_stats.items():
             tot_bad += int(st["bad"])
-            tot_strict_pairs += int(st["n"])
+            tot_core_pairs += int(st["n"])
             if st["bad"]:
                 log(f"    WARN cross1m_core {c}: bad={st['bad']}/{st['n']} "
                     f"max_abs={st['max_abs']:.4g} max_rel={st['max_rel']:.4g}")
@@ -198,6 +218,23 @@ def main() -> int:
         ).to_dicts()[0]
         sample = mb.filter((pl.col("ob_missing") != 1) & (pl.col("_m1_missing") != 1)).head(4).select(
             "close_time", "ob_mid", "ob_mid_1m").to_dicts()
+        # 量化 both_live 的 mid 差异幅度：小差异多为精度/边界，>10bps 才是真实盘口状态分歧
+        live_diff = mb.filter((pl.col("ob_missing") != 1) & (pl.col("_m1_missing") != 1)
+                              & pl.col("ob_mid").is_not_null() & pl.col("ob_mid_1m").is_not_null())
+        if live_diff.height:
+            mag = live_diff.select(
+                ((pl.col("ob_mid") - pl.col("ob_mid_1m")).abs() / pl.col("ob_mid_1m") * 1e4)
+                .alias("bps")).get_column("bps")
+            # 分桶互斥，便于直接看尾部占比
+            b1 = int((mag <= 0.01).sum())
+            b2 = int(((mag > 0.01) & (mag <= 1.0)).sum())
+            b3 = int(((mag > 1.0) & (mag <= 10.0)).sum())
+            b4 = int((mag > 10.0).sum())
+            tot_mid_mag["<=1tick"] += b1
+            tot_mid_mag["<=1bps"] += b2
+            tot_mid_mag["<=10bps"] += b3
+            tot_mid_mag[">10bps"] += b4
+            tot_both_live_mid += live_diff.height
 
         log(f"{m}: audit={'OK' if not errs else 'FAIL'} bnd={bnd} "
             f"rows={f1s.height:,} missing_s={int(f1s['ob_missing'].sum()):,} "
@@ -207,7 +244,7 @@ def main() -> int:
             f"wall={time.time() - t_m:.1f}s")
         log(f"    core: " + ", ".join(
             f"{c}={s['bad']}/{s['n']}(max_abs={s['max_abs']:.4g})" for c, s in core_stats.items()))
-        log(f"    mid_bad breakdown={mb_info} sample_live_diff={sample}")
+        log(f"    mid_bad breakdown={mb_info} mag={tot_mid_mag} sample_live_diff={sample}")
         log(f"    diag(sigma/bins): " + ", ".join(
             f"{c}=bad {s['bad']}/{s['n']}" for c, s in diag_stats.items()))
         if errs:
@@ -220,11 +257,14 @@ def main() -> int:
             "core_bad": sum(s["bad"] for s in core_stats.values()),
             "derived_bad": sum(s["bad"] for s in derived_stats.values()),
             "mid_bad_breakdown": mb_info,
+            "boundary": bnd,
         }
         del f1s, m1, s1, j
 
-    log(f"SUMMARY months={len(months)} total_strict_pairs={tot_strict_pairs:,} "
-        f"total_bad={tot_bad} errors={len(report['errors'])}")
+    log(f"SUMMARY months={len(months)} core_pairs={tot_core_pairs:,} core_bad={tot_bad} "
+        f"errors={len(report['errors'])} warnings={len(report['warnings'])} "
+        f"source_gap_s={tot_gap_s:,} bounds_unaligned_months={tot_bounds_unaligned} "
+        f"both_live_mid_bad={tot_both_live_mid:,} mag={tot_mid_mag}")
     Path("/kaggle/working/ob_fine_validate.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     log("DONE" if not report["errors"] else "VALIDATION FAILED")
