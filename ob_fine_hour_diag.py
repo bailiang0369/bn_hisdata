@@ -89,7 +89,8 @@ def main() -> int:
 
     # 修复验证：相邻两小时用 hour_start_ms 过滤后拼接，检查整小时边界行
     fixed_frames = []
-    for ct_ms in (int(x) for x in HOURS.split(",") if x.strip())[:2]:
+    hours_list = [int(x) for x in HOURS.split(",") if x.strip()]
+    for ct_ms in hours_list[:2]:
         h_start = ct_ms - 3_600_000
         d = dt.datetime.fromtimestamp(h_start / 1000, dt.timezone.utc)
         day, hour = d.date().isoformat(), d.hour
