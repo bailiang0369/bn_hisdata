@@ -1,18 +1,11 @@
 #!/usr/bin/env python3
-"""1s 细粒度盘口数据集的独立校验（Kaggle 入口，PROJECTS["obfine1sval"]）。
+"""1s 细粒度盘口数据集独立校验（Kaggle 入口，PROJECTS["obfine1sval"]）。
 
-数据源：
-  * /kaggle/input/ob-fine-1s 下的 17 个 ob_v8_BTCUSDT_1s_{YYYY-MM}.parquet
-    （由 launcher 的 dataset_sources 挂载，无需重复下载）
-  * GitHub Release ob-dataset-vol8 的同月 1m 特征 ob_BTCUSDT_{YYYY-MM}.parquet
+不挂载 dataset_sources（10.4GB 输入挂载会卡在启动阶段），改为 kernel 内按文件
+下载 + 只读必要列（约 35/91 列），结果只 print 到日志，不拉大数据产物回本地。
 
-校验项（只 print 结论到日志，不拉大数据产物回本地）：
-  1. audit_feat：单调/去重/连续 1s 网格/91 列/ob_mid 与 ob_missing 一致；
-  2. 非有限值（inf/NaN）计数必须为 0；
-  3. 跨月边界 close_time 严格衔接（上月 last + 1000 == 下月 first）；
-  4. 整分钟边界 cross-check：1s 表 close_time%60000==0 的行，与 1m 表同
-     close_time 的行逐列比对（sigma 无关列严格门禁，sigma 相关列仅诊断）；
-  5. 缺秒 / null 按月汇总。
+env:
+  MONTHS   逗号分隔的月份子集，如 2026-04,2026-09,2026-11；留空=全部 17 个月
 """
 from __future__ import annotations
 
@@ -30,8 +23,7 @@ for _p in (str(HERE), str(HERE / "orderbook"), str(HERE / "features")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from ob_fine_run import audit_feat  # noqa: E402
-
+DATASET = os.environ.get("OB_FINE_DATASET", "byh850515/ob-fine-1s")
 T0 = time.time()
 
 # 不依赖 sigma 的 L1 截面列：1s 与 1m 共享同一公式，整分钟边界应逐位一致（f32 容差内）
@@ -48,21 +40,30 @@ STRICT_COLS = [
 # sigma 相关列：1m sigma=30 个 1m 收益 std，1s sigma=30m 内 1s 收益 std，口径不同只报差异
 DIAG_COLS = ["ob_sigma_bps", "ob_q_bid_b0", "ob_q_ask_b0", "ob_vol_bucket"]
 ALL_COLS = STRICT_COLS + DIAG_COLS
+AUDIT_COLS = ["close_time", "ob_mid", "ob_missing"]
 
 
 def log(msg: str) -> None:
     print(f"[{time.time() - T0:7.1f}s] {msg}", flush=True)
 
 
-def find_1s_files() -> dict[str, Path]:
-    inp = Path("/kaggle/input")
-    found: dict[str, Path] = {}
-    if inp.exists():
-        for p in inp.rglob("ob_v8_BTCUSDT_1s_*.parquet"):
-            found[p.stem.rsplit("_", 1)[-1]] = p
-    if not found:
-        log(f"DEBUG /kaggle/input: {[str(p) for p in inp.rglob('*')][:30] if inp.exists() else 'MISSING'}")
-    return dict(sorted(found.items()))
+def download_1s(months: list[str], dest: Path) -> dict[str, Path]:
+    dest.mkdir(parents=True, exist_ok=True)
+    out: dict[str, Path] = {}
+    for m in months:
+        name = f"ob_v8_BTCUSDT_1s_{m}.parquet"
+        p = dest / name
+        if not p.exists() or p.stat().st_size == 0:
+            r = subprocess.run(
+                ["kaggle", "datasets", "download", "-d", DATASET, "-f", name,
+                 "-p", str(dest), "--unzip", "-q"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
+            if r.returncode != 0 or not p.exists():
+                raise SystemExit(f"下载 {name} 失败 rc={r.returncode}: "
+                                 f"{((r.stdout or '') + (r.stderr or ''))[-300:]}")
+        out[m] = p
+        log(f"1s ready {m}: {p.stat().st_size / 1e6:.1f} MB")
+    return out
 
 
 def fetch_1m(months: list[str], dest: Path) -> None:
@@ -79,15 +80,7 @@ def fetch_1m(months: list[str], dest: Path) -> None:
     missing = [m for m in months if not (dest / f"ob_BTCUSDT_{m}.parquet").exists()]
     if missing:
         raise SystemExit(f"1m 月度文件缺失: {missing}")
-
-
-def nonfinite_count(df: pl.DataFrame) -> int:
-    fcols = [c for c in df.columns if df.schema[c] in (pl.Float32, pl.Float64)]
-    if not fcols:
-        return 0
-    exprs = [pl.col(c).is_infinite().sum().alias(c) for c in fcols]
-    exprs += [pl.col(c).is_nan().sum().alias(c + "_nan") for c in fcols]
-    return int(sum(df.select(exprs).row(0)))
+    log("1m 月度文件就绪")
 
 
 def cmp_col(j: pl.DataFrame, col: str, tol_abs: float, tol_rel: float) -> dict:
@@ -108,13 +101,14 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:
         pass
-    files = find_1s_files()
-    if not files:
-        raise SystemExit("找不到 /kaggle/input/ob-fine-1s 的 1s parquet")
-    months = list(files)
-    log(f"1s 月度文件 {len(months)} 个: {months[0]} .. {months[-1]}")
-    m1_dir = Path("/tmp/ob1m")
-    fetch_1m(months, m1_dir)
+    months = [x.strip() for x in os.environ.get("MONTHS", "").split(",") if x.strip()]
+    if not months:
+        months = [f"{y}-{m:02d}" for y in (2025, 2026)
+                  for m in range(1, 13)
+                  if "2025-07" <= f"{y}-{m:02d}" <= "2026-11"]
+    log(f"校验月份 {len(months)} 个: {months[0]} .. {months[-1]}")
+    files = download_1s(months, Path("/tmp/ob1s"))
+    fetch_1m(months, Path("/tmp/ob1m"))
 
     report: dict = {"months": {}, "errors": []}
     prev_last_ct: int | None = None
@@ -122,60 +116,75 @@ def main() -> int:
     tot_strict_pairs = 0
 
     for m in months:
-        f1s = pl.read_parquet(files[m])
-        errs, info = audit_feat(f1s)
-        nf = nonfinite_count(f1s)
+        t_m = time.time()
+        schema = pl.scan_parquet(files[m]).collect_schema()
+        cols = list(dict.fromkeys(AUDIT_COLS + [c for c in ALL_COLS if c in schema]))
+        f1s = pl.read_parquet(files[m], columns=cols)
+        errs = []
+        if schema["close_time"] != pl.Int64:
+            errs.append(f"close_time dtype={schema['close_time']}")
+        ct = f1s["close_time"]
+        if not ct.is_sorted():
+            errs.append("close_time not sorted")
+        if ct.n_unique() != f1s.height:
+            errs.append("duplicate close_time")
+        diffs = ct.diff().drop_nulls().unique().to_list()
+        if diffs != [1000]:
+            errs.append(f"close_time diffs != [1000]: {diffs[:5]}")
+        if ct.min() % 1000 != 0 or (ct.max() + 1000) % 60_000 != 0:
+            errs.append(f"month bounds not aligned: {ct.min()}..{ct.max()}")
+        mismatch = int((f1s["ob_mid"].is_null() != (f1s["ob_missing"] == 1)).sum())
+        if mismatch:
+            errs.append(f"ob_mid/ob_missing mismatch rows={mismatch}")
+        fcols = [c for c in cols if schema[c] in (pl.Float32, pl.Float64)]
+        nf = int(sum(f1s.select([pl.col(c).is_infinite().sum() + pl.col(c).is_nan().sum()
+                                 for c in fcols]).row(0)))
         if nf:
             errs.append(f"nonfinite={nf}")
-        bnd = ""
+        bnd = "START"
         if prev_last_ct is not None:
-            if info["first_close_time"] != prev_last_ct + 1000:
-                errs.append(f"month gap: prev_last={prev_last_ct} first={info['first_close_time']}")
+            if int(ct.min()) != prev_last_ct + 1000:
+                errs.append(f"month gap: prev_last={prev_last_ct} first={ct.min()}")
                 bnd = "GAP"
             else:
                 bnd = "OK"
-        prev_last_ct = info["last_close_time"]
+        prev_last_ct = int(ct.max())
 
-        # 整分钟边界交叉比对
-        m1_cols = [c for c in ALL_COLS if c in pl.scan_parquet(m1_dir / f"ob_BTCUSDT_{m}.parquet").collect_schema()]
-        m1 = pl.read_parquet(m1_dir / f"ob_BTCUSDT_{m}.parquet",
-                             columns=["close_time"] + m1_cols)
-        s1 = (f1s.filter(pl.col("close_time") % 60_000 == 0)
-              .select(["close_time"] + [c for c in STRICT_COLS if c in f1s.columns]))
+        m1 = pl.read_parquet(Path("/tmp/ob1m") / f"ob_BTCUSDT_{m}.parquet",
+                             columns=["close_time"] + [c for c in ALL_COLS if c in schema])
+        s1 = f1s.filter(pl.col("close_time") % 60_000 == 0).select(
+            ["close_time"] + [c for c in STRICT_COLS if c in cols])
         j = s1.join(m1, on="close_time", suffix="_1m")
         strict_stats = {}
         for c in STRICT_COLS:
-            if c not in j.columns or c + "_1m" not in j.columns:
-                continue
-            st = cmp_col(j, c, tol_abs=1e-3, tol_rel=2e-4)
-            strict_stats[c] = st
-            tot_bad += int(st["bad"])
-            tot_strict_pairs += int(st["n"])
-            if st["bad"]:
-                errs.append(f"cross1m {c}: bad={st['bad']}/{st['n']} "
-                            f"max_abs={st['max_abs']:.4g} max_rel={st['max_rel']:.4g}")
-        diag_stats = {}
-        for c in DIAG_COLS:
             if c in j.columns and c + "_1m" in j.columns:
-                diag_stats[c] = cmp_col(j, c, tol_abs=1e-3, tol_rel=2e-4)
-
+                st = cmp_col(j, c, tol_abs=1e-3, tol_rel=2e-4)
+                strict_stats[c] = st
+                tot_bad += int(st["bad"])
+                tot_strict_pairs += int(st["n"])
+                if st["bad"]:
+                    errs.append(f"cross1m {c}: bad={st['bad']}/{st['n']} "
+                                f"max_abs={st['max_abs']:.4g} max_rel={st['max_rel']:.4g}")
+        diag_stats = {c: cmp_col(j, c, tol_abs=1e-3, tol_rel=2e-4)
+                      for c in DIAG_COLS if c in j.columns and c + "_1m" in j.columns}
         worst = sorted(strict_stats.items(), key=lambda kv: -kv[1]["max_rel"])[:4]
+
         log(f"{m}: audit={'OK' if not errs else 'FAIL'} bnd={bnd} "
-            f"rows={info['rows']:,} missing_s={info['missing_seconds']:,} "
-            f"nonfinite={nf} null_cols={info['null_cols']} "
-            f"1m_pairs={j.height:,} strict_bad={sum(s['bad'] for s in strict_stats.values())}")
+            f"rows={f1s.height:,} missing_s={int(f1s['ob_missing'].sum()):,} "
+            f"nonfinite={nf} 1m_pairs={j.height:,} "
+            f"strict_bad={sum(s['bad'] for s in strict_stats.values())} "
+            f"wall={time.time() - t_m:.1f}s")
         log(f"    max_rel top4: "
             + ", ".join(f"{c}={s['max_rel']:.3g}/{s['max_abs']:.3g}" for c, s in worst))
         log(f"    diag(sigma/bins): "
-            + ", ".join(f"{c}=bad {s['bad']}/{s['n']} med_rel~{s['max_rel']:.3g}"
+            + ", ".join(f"{c}=bad {s['bad']}/{s['n']} max_rel~{s['max_rel']:.3g}"
                         for c, s in diag_stats.items()))
         if errs:
             log(f"    ERRORS: {errs[:6]}")
             report["errors"].append({"month": m, "errors": errs})
         report["months"][m] = {
-            "rows": info["rows"], "missing_seconds": info["missing_seconds"],
-            "nonfinite": nf, "null_cols": info["null_cols"],
-            "1m_pairs": j.height,
+            "rows": f1s.height, "missing_seconds": int(f1s["ob_missing"].sum()),
+            "nonfinite": nf, "1m_pairs": j.height,
             "strict_bad": sum(s["bad"] for s in strict_stats.values()),
             "worst_rel": {c: s["max_rel"] for c, s in worst},
         }
