@@ -20,7 +20,8 @@ for _p in (str(HERE), str(HERE / "orderbook"), str(HERE / "features")):
         sys.path.insert(0, _p)
 
 from build_minute_snapshots import process_hour as m1_process_hour  # noqa: E402
-from ob_fine import band_mid_from_merged, process_hour as s1_process_hour  # noqa: E402
+from ob_fine import (assemble_month, band_mid_from_merged,  # noqa: E402
+                     process_hour as s1_process_hour)
 from ob_fine_run import fetch_hour, make_client  # noqa: E402
 from ob_reconstruct import reconstruct_state, reconstruct_state_sparse_checked  # noqa: E402
 
@@ -85,6 +86,25 @@ def main() -> int:
             f"q_bid={b2_first.filter(pl.col('side') == 'bid')['q'].sum():.3f} "
             f"n_bid={b2_first.filter(pl.col('side') == 'bid').height}")
         del raw, m1_band, m1_mid, merged, s1_band, s1_mid, dense
+
+    # 修复验证：相邻两小时用 hour_start_ms 过滤后拼接，检查整小时边界行
+    fixed_frames = []
+    for ct_ms in (int(x) for x in HOURS.split(",") if x.strip())[:2]:
+        h_start = ct_ms - 3_600_000
+        d = dt.datetime.fromtimestamp(h_start / 1000, dt.timezone.utc)
+        day, hour = d.date().isoformat(), d.hour
+        p = fetch_hour(cl, bucket, day, hour, "binance_futures", "BTCUSDT")
+        raw = pl.read_parquet(p).select(
+            ["side", "price", "quantity", "event_time", "event_type"])
+        res = s1_process_hour(raw, band=BAND, hist_mid=[], hour_start_ms=h_start)
+        fixed_frames.append(res["l1"])
+        log(f"  FIXED hour {day} {hour:02d}: l1_rows={res['l1'].height} "
+            f"min_ct={res['l1']['close_time'].min()} max_ct={res['l1']['close_time'].max()}")
+    feat = assemble_month(fixed_frames)
+    mid_ct = int(HOURS.split(",")[0])
+    row = feat.filter(pl.col("close_time") == mid_ct).select(
+        "close_time", "ob_mid", "ob_q_bid", "ob_n_bid", "ob_q_ask", "ob_n_ask").to_dicts()
+    log(f"  FIXED assembled @ {mid_ct}: {row}")
     log("DONE")
     return 0
 
