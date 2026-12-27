@@ -38,9 +38,14 @@ STRICT_COLS = [
     "ob_qmax_ratio_bid", "ob_qmax_ratio_ask", "ob_qcv_bid", "ob_qcv_ask",
 ]
 # sigma 相关列：1m sigma=30 个 1m 收益 std，1s sigma=30m 内 1s 收益 std，口径不同只报差异
-DIAG_COLS = ["ob_sigma_bps", "ob_q_bid_b0", "ob_q_ask_b0", "ob_vol_bucket"]
+DIAG_COLS = ["ob_sigma_bps", "ob_vol_bucket"]
 ALL_COLS = STRICT_COLS + DIAG_COLS
 AUDIT_COLS = ["close_time", "ob_mid", "ob_missing"]
+
+
+def m1_col(c: str) -> str:
+    """1m ob-dataset-vol8 的 futures 块加 ob_f_ 前缀；1s 表为裸 ob_。"""
+    return "ob_f_" + c[3:] if c.startswith("ob_") else c
 
 
 def log(msg: str) -> None:
@@ -151,7 +156,8 @@ def main() -> int:
         prev_last_ct = int(ct.max())
 
         m1 = pl.read_parquet(Path("/tmp/ob1m") / f"ob_BTCUSDT_{m}.parquet",
-                             columns=["close_time"] + [c for c in ALL_COLS if c in schema])
+                             columns=["close_time"] + [m1_col(c) for c in ALL_COLS if c in schema])
+        m1 = m1.rename({m1_col(c): c for c in ALL_COLS if c in schema})
         s1 = f1s.filter(pl.col("close_time") % 60_000 == 0).select(
             ["close_time"] + [c for c in STRICT_COLS if c in cols])
         j = s1.join(m1, on="close_time", suffix="_1m")
