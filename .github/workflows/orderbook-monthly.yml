@@ -1,8 +1,7 @@
 name: Orderbook 1m monthly update
 
-# 每月 2 日 UTC 02:00 补上一个完整月的 1m 订单簿链路：
-#   orderbook-runner（逐日 zip）→ orderbook-merge（data-merged）→ orderbook-features-merge（L1/vol8）
-# 三步串行并各自等待 Kaggle COMPLETE，最后校验日包天数（允许 <=3 天源端缺口）。
+# 每月 2 日 UTC 02:00 补上一个完整月的 1m 订单簿链路，拆成 3 个依赖 job 避免单 job 360min 上限：
+#   runner（逐日 zip）→ merge（data-merged）→ features（L1/vol8）+ 日包天数校验
 on:
   schedule:
     - cron: "0 2 2 * *"
@@ -21,9 +20,9 @@ permissions:
   contents: read
 
 jobs:
-  update:
+  runner:
     runs-on: ubuntu-latest
-    timeout-minutes: 480
+    timeout-minutes: 330
     env:
       GH_TOKEN: ${{ secrets.GH_TOKEN }}
       CHD_API_KEY: ${{ secrets.CHD_API_KEY }}
@@ -35,7 +34,6 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -q kaggle requests
-
       - name: Resolve target month
         id: m
         run: |
@@ -44,11 +42,7 @@ jobs:
           else
             M=$(date -u -d 'last month' +%Y-%m)
           fi
-          START="${M}-01"
-          END=$(date -u -d "${START} +1 month -1 day" +%F)
-          DAYS=$(date -u -d "${START} +1 month -1 day" +%d)
-          echo "month=$M start=$START end=$END days=$DAYS" >> "$GITHUB_OUTPUT"
-
+          echo "month=$M start=${M}-01 end=$(date -u -d "${M}-01 +1 month -1 day" +%F) days=$(date -u -d "${M}-01 +1 month -1 day" +%d)" >> "$GITHUB_OUTPUT"
       - name: 1) Daily zips (orderbook-runner)
         run: |
           python tools/trigger_kaggle.py \
@@ -57,30 +51,62 @@ jobs:
             --secrets GH_TOKEN,CHD_API_KEY,KAGGLE_USERNAME,KAGGLE_KEY \
             --set START=${{ steps.m.outputs.start }} --set END=${{ steps.m.outputs.end }} \
             --wait --wait-min 300
+    outputs:
+      start: ${{ steps.m.outputs.start }}
+      end: ${{ steps.m.outputs.end }}
+      month: ${{ steps.m.outputs.month }}
+      days: ${{ steps.m.outputs.days }}
 
+  merge:
+    needs: runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ secrets.GH_TOKEN }}
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q kaggle
       - name: 2) Merge monthly (orderbook-merge)
         run: |
           python tools/trigger_kaggle.py \
             --slug byh850515/orderbook-merge --title "Orderbook Merge" \
             --code-file orderbook/kaggle_merge/merge_run.py \
             --secrets GH_TOKEN \
-            --set START=${{ steps.m.outputs.start }} --set END=${{ steps.m.outputs.end }} \
+            --set START=${{ needs.runner.outputs.start }} --set END=${{ needs.runner.outputs.end }} \
             --wait --wait-min 90
 
+  features:
+    needs: [runner, merge]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ secrets.GH_TOKEN }}
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q kaggle requests
       - name: 3) Features (orderbook-features-merge)
         run: |
           python tools/trigger_kaggle.py \
             --slug byh850515/orderbook-features-merge --title "Orderbook Features + Merge" \
             --code-file features/kaggle/run_features.py \
             --secrets GH_TOKEN \
-            --set START=2025-07-01 --set END=${{ steps.m.outputs.end }} \
+            --set START=2025-07-01 --set END=${{ needs.runner.outputs.end }} \
             --wait --wait-min 150
-
       - name: Verify daily zip coverage
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
-          MONTH: ${{ steps.m.outputs.month }}
-          DAYS: ${{ steps.m.outputs.days }}
+          MONTH: ${{ needs.runner.outputs.month }}
+          DAYS: ${{ needs.runner.outputs.days }}
         run: |
           python - <<'PY'
           import json, os, urllib.request
