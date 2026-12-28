@@ -1,0 +1,66 @@
+name: PF chain 5m + 15m daily update
+
+# 每天 UTC 08:00 补 UTC 昨天的 PF 5m 与 15m 链上成交。
+# GHA 只触发并等待 Kaggle kernel，链上抓取/月度发布均在 Kaggle 完成。
+on:
+  schedule:
+    - cron: "0 8 * * *"
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "只补这一天（YYYY-MM-DD）；留空 = UTC 昨天"
+        required: false
+        type: string
+
+concurrency:
+  group: pf-daily
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 220
+    env:
+      GH_TOKEN: ${{ secrets.GH_TOKEN }}
+      PF_API_KEY: ${{ secrets.PF_API_KEY }}
+      PF_RPC_URLS: ${{ secrets.PF_RPC_URLS }}
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q kaggle
+
+      - name: PF 5m (pf-chain-v1)
+        run: |
+          EXTRA=""
+          if [ -n "${{ github.event.inputs.date }}" ]; then
+            EXTRA="--set DATES=${{ github.event.inputs.date }}"
+          fi
+          python tools/trigger_kaggle.py \
+            --slug byh850515/pf-chain-daily-v1 --title "PF Chain Daily V1" \
+            --entry pfdata.daily --secrets PF_API_KEY,PF_RPC_URLS \
+            --set PUBLISH=1 --set MONTHLY=1 --set SKIP_PUBLISHED=1 \
+            --set PF_CHUNK=2000 --set PF_CHUNK_WORKERS=4 --set PF_RPS=40 \
+            --set OUT_DIR=/kaggle/working/pf_chain $EXTRA \
+            --wait --wait-min 100
+
+      - name: PF 15m (pf-chain-15m-v1)
+        run: |
+          EXTRA=""
+          if [ -n "${{ github.event.inputs.date }}" ]; then
+            EXTRA="--set DATES=${{ github.event.inputs.date }}"
+          fi
+          python tools/trigger_kaggle.py \
+            --slug byh850515/pf-chain-15m-daily-v1 --title "PF Chain 15m Daily V1" \
+            --entry pfdata.daily --secrets PF_API_KEY,PF_RPC_URLS \
+            --set PUBLISH=1 --set MONTHLY=1 --set SKIP_PUBLISHED=1 \
+            --set PF_WINDOW_MIN=15 --set PF_TAG=pf-chain-15m-v1 \
+            --set OUT_DIR=/kaggle/working/pf_chain_15m \
+            --set PF_CHUNK=2000 --set PF_CHUNK_WORKERS=4 --set PF_RPS=40 $EXTRA \
+            --wait --wait-min 100

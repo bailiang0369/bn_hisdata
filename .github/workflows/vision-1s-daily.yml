@@ -1,0 +1,54 @@
+name: Vision spot 1s Klines daily update
+
+# 每天 UTC 09:30 把 UTC 昨天的 1s 现货 K 线（BTCUSDT/ETHUSDT）并入年度文件，
+# 覆盖发布到 Kaggle Dataset byh850515/vision-1s-spot。
+on:
+  schedule:
+    - cron: "30 9 * * *"
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: "补数起始日（YYYY-MM-DD）；留空 = UTC 昨天增量"
+        required: false
+        type: string
+      end_date:
+        description: "补数结束日（YYYY-MM-DD）；留空 = UTC 昨天"
+        required: false
+        type: string
+
+concurrency:
+  group: vision-1s-daily
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ secrets.GH_TOKEN }}
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q kaggle
+
+      - name: Trigger 1s spot Kaggle kernel
+        run: |
+          EXTRA=""
+          if [ -n "${{ github.event.inputs.start_date }}" ]; then
+            EXTRA="$EXTRA --set START_DATE=${{ github.event.inputs.start_date }}"
+          fi
+          if [ -n "${{ github.event.inputs.end_date }}" ]; then
+            EXTRA="$EXTRA --set END_DATE=${{ github.event.inputs.end_date }}"
+          fi
+          python tools/trigger_kaggle.py \
+            --slug byh850515/vision-spot-1s-klines-l1 --title "Vision Spot 1s Klines L1" \
+            --entry pipeline_1s_run --secrets KAGGLE_USERNAME,KAGGLE_KEY \
+            --set SYMBOLS=BTCUSDT,ETHUSDT --set KEEP_EXISTING=1 --set PUBLISH=1 $EXTRA \
+            --wait --wait-min 150

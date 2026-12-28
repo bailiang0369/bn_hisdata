@@ -1,0 +1,57 @@
+name: OB fine 1s monthly update
+
+# 每月 3 日 UTC 06:00 构建并发布上一个完整月的 1s 细粒度盘口特征
+# （Kaggle Dataset byh850515/ob-fine-1s，seeding 全部历史月度文件后整包 version）。
+on:
+  schedule:
+    - cron: "0 6 3 * *"
+  workflow_dispatch:
+    inputs:
+      month:
+        description: "指定月份 YYYY-MM；留空 = 上个月"
+        required: false
+        type: string
+
+concurrency:
+  group: ob-fine-1s-monthly
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 420
+    env:
+      GH_TOKEN: ${{ secrets.GH_TOKEN }}
+      CHD_API_KEY: ${{ secrets.CHD_API_KEY }}
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q kaggle
+
+      - name: Resolve target month
+        id: m
+        run: |
+          if [ -n "${{ github.event.inputs.month }}" ]; then
+            echo "month=${{ github.event.inputs.month }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "month=$(date -u -d 'last month' +%Y-%m)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build & publish 1s LOB features
+        run: |
+          python tools/trigger_kaggle.py \
+            --slug byh850515/ob-fine-1s-build --title "OB Fine 1s Build" \
+            --entry ob_fine_run --secrets CHD_API_KEY,KAGGLE_USERNAME,KAGGLE_KEY \
+            --set SYMBOL=BTCUSDT --set EXCHANGE=binance_futures \
+            --set MONTH=${{ steps.m.outputs.month }} --set BAND=0.003 \
+            --set MAX_HOURS=0 --set PUBLISH=1 --set WORKERS=4 \
+            --set FEATSET=ob_v8 --set KEEP_EXISTING=1 \
+            --set OUT_DIR=/kaggle/working/ob_fine \
+            --wait --wait-min 380
