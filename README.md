@@ -137,6 +137,21 @@ python features/build_ob_dataset.py --fut '/tmp/l1_futures_*.parquet' \
 列口径（分箱、公式、前视约定）见 [`features/docs/feature_spec.md`](features/docs/feature_spec.md)；
 取数可直接看 [`DATA_ACCESS.md`](DATA_ACCESS.md) §3.3，不用自己跑。
 
+## pfdata 模块（PF 链上成交数据）
+
+Predict.fun 5m BTC Up/Down 在 BNB Chain 上的 `OrderFilled` 逐笔成交，按 UTC 日抓取并发布到
+`bailiang0369/pf-chain-data`（固定 tag `pf-chain-v1`，月度 `pf_chain_{YYYY-MM}.parquet` +
+`meta_{YYYY-MM}.json` 覆盖更新，历史 `data-YYYY-MM-DD` tag 只读保留）。
+
+- `pfdata/daily.py` — Kaggle 入口：RPC 拉日志 → 过滤本市场成交 → 每日 parquet → 月度发布
+  （env：`DATES` / `START_DATE` / `END_DATE`、`PUBLISH`、`BATCH_PUBLISH`、`PF_RPC_URLS`、
+  `PF_RPS`、`PF_CHUNK_WORKERS`、`PF_API_KEY`）
+- `pfdata/seed_month.py` — 把历史每日 tag 引导为月度资产（一次性）
+- `pfdata/release_index.py` — 月度/每日 tag 读取与切片索引（消费端 `prepare_day_assets`）
+- `tools/pf_backfill.py` — 本地回填编排（自动分批推送 `bn_bt/kaggle_launcher.py --project pfchain`）
+
+发布仓库是公开的 `bailiang0369/pf-chain-data`；策略/审计脚本仍在私有 `bn_bt/pfchain/`。
+
 ## binance_vision 模块
 
 ### 每日增量（Release 里的 `vision-base` 就是它产出的）
