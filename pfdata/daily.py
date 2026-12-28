@@ -692,64 +692,72 @@ def _as_large_string(tbl):
     return tbl.cast(pa.schema(fields))
 
 
-def _write_month_stream(sources, out_path, batch_size=100_000):
-    """流式归并写月度 parquet，不做整月 concat/sort（30M+ 行时整月排序会 OOM）。
+def _write_month_stream(sources, out_path, bucket_sec=3600):
+    """按 ts 小时桶分区排序写出月度 parquet，避免整月 concat/sort 的 OOM。
 
     ``sources`` 为 ``[(path, bounds_or_None), ...]``；bounds 是 ``[(a, b), ...]``，
-    表示从该文件中剔除 ``window ∈ [a, b)`` 的行。各批内部按 ts 排序，再用堆
-    按批首 ts 归并；写之前把当前批在「堆内最小批首 ts」处切开，保证全局 ts 有序。
-    堆内同时只保留 O(源数) 个批次，内存与单批大小成正比。
+    表示从该文件中剔除 ``window ∈ [a, b)`` 的行。借助 parquet row-group 的 ts
+    min/max 统计跳过不重叠的 row group，每次只在内存里排序一个小时的成交行
+    （约 10 万行），保证全局 ts 有序且内存与月份长度无关。
     """
-    import heapq
     import numpy as np
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    def batches():
-        for path, bounds in sources:
-            pf = pq.ParquetFile(path)
-            for batch in pf.iter_batches(batch_size=batch_size):
-                tbl = _as_large_string(pa.Table.from_batches([batch]))
-                if bounds:
-                    win = tbl['window'].to_numpy()
-                    keep = np.ones(tbl.num_rows, dtype=bool)
-                    for a, b in bounds:
-                        keep &= ~((win >= a) & (win < b))
-                    tbl = tbl.filter(pa.array(keep))
-                if tbl.num_rows:
-                    yield tbl.sort_by([('ts', 'ascending')])
+    bucket = bucket_sec
+    src_info = []
+    lo = hi = None
+    for path, bounds in sources:
+        pf = pq.ParquetFile(path)
+        ts_idx = next((i for i, f in enumerate(pf.schema_arrow)
+                       if f.name == 'ts'), None)
+        rgs = []
+        for i in range(pf.num_row_groups):
+            st = pf.metadata.row_group(i).column(ts_idx).statistics if ts_idx is not None else None
+            rmin, rmax = (int(st.min), int(st.max)) if (st and st.has_min_max) else (None, None)
+            rgs.append((i, rmin, rmax))
+            if rmin is not None:
+                lo = rmin if lo is None else min(lo, rmin)
+                hi = rmax if hi is None else max(hi, rmax)
+        src_info.append((pf, bounds, rgs))
+    if lo is None:
+        raise RuntimeError('源 parquet 缺少 ts 统计，无法按桶归并')
 
-    stream = batches()
-    heap, seq = [], 0
-    for _ in sources:
-        tbl = next(stream, None)
-        if tbl is not None:
-            heapq.heappush(heap, (int(tbl['ts'][0].as_py()), seq, tbl))
-            seq += 1
-    writer = None
-    total = 0
+    writer, total = None, 0
     try:
-        while heap:
-            _, _, tbl = heapq.heappop(heap)
-            nxt = next(stream, None)
-            if nxt is not None:
-                heapq.heappush(heap, (int(nxt['ts'][0].as_py()), seq, nxt))
-                seq += 1
-            cut = min((h[0] for h in heap), default=None)
-            if cut is not None and cut <= int(tbl['ts'][-1].as_py()):
-                k = int(np.searchsorted(tbl['ts'].to_numpy(), cut, side='left'))
-                if k <= 0:
-                    k = 1
-                head, tail = tbl.slice(0, k), tbl.slice(k)
-                heapq.heappush(heap, (int(tail['ts'][0].as_py()), seq, tail))
-                seq += 1
-                tbl = head
+        for b0 in range((lo // bucket) * bucket, hi + 1, bucket):
+            b1 = b0 + bucket
+            parts = []
+            for pf, bounds, rgs in src_info:
+                for i, rmin, rmax in rgs:
+                    if (rmax is not None and rmax < b0) or (rmin is not None and rmin >= b1):
+                        continue
+                    tbl = _as_large_string(pf.read_row_group(i))
+                    if bounds:
+                        win = tbl['window'].to_numpy()
+                        keep = np.ones(tbl.num_rows, dtype=bool)
+                        for a, b in bounds:
+                            keep &= ~((win >= a) & (win < b))
+                        tbl = tbl.filter(pa.array(keep))
+                    ts = tbl['ts']
+                    mask = pa.compute.and_(pa.compute.greater_equal(ts, b0),
+                                           pa.compute.less(ts, b1))
+                    sel = tbl.filter(mask)
+                    del tbl
+                    if sel.num_rows:
+                        parts.append(sel)
+            if not parts:
+                continue
+            merged = pa.concat_tables(parts, promote_options='default')
+            del parts
+            merged = merged.sort_by([('ts', 'ascending')])
             if writer is None:
                 writer = pq.ParquetWriter(
-                    out_path, tbl.schema, compression='zstd', compression_level=5,
+                    out_path, merged.schema, compression='zstd', compression_level=5,
                     use_dictionary=['outcome', 'side', 'maker', 'taker'])
-            writer.write_table(tbl)
-            total += tbl.num_rows
+            writer.write_table(merged)
+            total += merged.num_rows
+            del merged
     finally:
         if writer is not None:
             writer.close()
