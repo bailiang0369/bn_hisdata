@@ -693,19 +693,19 @@ def _as_large_string(tbl):
 
 
 def _write_month_stream(sources, out_path, batch_size=100_000):
-    """流式合并写月度 parquet，不做整月 concat/sort（30M+ 行时整月排序会 OOM）。
+    """流式归并写月度 parquet，不做整月 concat/sort（30M+ 行时整月排序会 OOM）。
 
     ``sources`` 为 ``[(path, bounds_or_None), ...]``；bounds 是 ``[(a, b), ...]``，
-    表示从该文件中剔除 ``window ∈ [a, b)`` 的行。各源按 ts 升序依次写出，
-    并校验全局单调（补数日都在当月尾部时天然成立）。
+    表示从该文件中剔除 ``window ∈ [a, b)`` 的行。各批内部按 ts 排序，再用堆
+    按批首 ts 归并；写之前把当前批在「堆内最小批首 ts」处切开，保证全局 ts 有序。
+    堆内同时只保留 O(源数) 个批次，内存与单批大小成正比。
     """
+    import heapq
     import numpy as np
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    writer = None
-    total = last_ts = None
-    try:
+    def batches():
         for path, bounds in sources:
             pf = pq.ParquetFile(path)
             for batch in pf.iter_batches(batch_size=batch_size):
@@ -716,23 +716,44 @@ def _write_month_stream(sources, out_path, batch_size=100_000):
                     for a, b in bounds:
                         keep &= ~((win >= a) & (win < b))
                     tbl = tbl.filter(pa.array(keep))
-                if tbl.num_rows == 0:
-                    continue
-                first = int(tbl['ts'][0].as_py())
-                if last_ts is not None and first < last_ts:
-                    raise RuntimeError('流式合并检测到 ts 乱序 (first=%d < last=%d)，'
-                                       '不能用流式追加，请改为整月排序' % (first, last_ts))
-                if writer is None:
-                    writer = pq.ParquetWriter(
-                        out_path, tbl.schema, compression='zstd', compression_level=5,
-                        use_dictionary=['outcome', 'side', 'maker', 'taker'])
-                writer.write_table(tbl)
-                total = (total or 0) + tbl.num_rows
-                last_ts = int(tbl['ts'][-1].as_py())
+                if tbl.num_rows:
+                    yield tbl.sort_by([('ts', 'ascending')])
+
+    stream = batches()
+    heap, seq = [], 0
+    for _ in sources:
+        tbl = next(stream, None)
+        if tbl is not None:
+            heapq.heappush(heap, (int(tbl['ts'][0].as_py()), seq, tbl))
+            seq += 1
+    writer = None
+    total = 0
+    try:
+        while heap:
+            _, _, tbl = heapq.heappop(heap)
+            nxt = next(stream, None)
+            if nxt is not None:
+                heapq.heappush(heap, (int(nxt['ts'][0].as_py()), seq, nxt))
+                seq += 1
+            cut = min((h[0] for h in heap), default=None)
+            if cut is not None and cut <= int(tbl['ts'][-1].as_py()):
+                k = int(np.searchsorted(tbl['ts'].to_numpy(), cut, side='left'))
+                if k <= 0:
+                    k = 1
+                head, tail = tbl.slice(0, k), tbl.slice(k)
+                heapq.heappush(heap, (int(tail['ts'][0].as_py()), seq, tail))
+                seq += 1
+                tbl = head
+            if writer is None:
+                writer = pq.ParquetWriter(
+                    out_path, tbl.schema, compression='zstd', compression_level=5,
+                    use_dictionary=['outcome', 'side', 'maker', 'taker'])
+            writer.write_table(tbl)
+            total += tbl.num_rows
     finally:
         if writer is not None:
             writer.close()
-    return total or 0
+    return total
 
 
 def publish_month(day, pq_path, meta_path):
