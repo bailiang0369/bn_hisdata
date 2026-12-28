@@ -20,6 +20,7 @@ Kaggle Dataset，下游项目直接取数，**不需要 clone 本仓库重跑管
 | `data-YYYY-MM` | 订单簿重建中间态（每日 zip） | 2025-07 ~ 2026-12（18 个月；12-20 源端缺失） | 18 个 release，~11.58 GB | GitHub Release | 仅重跑管线/排障 |
 | `ob-features` | **历史**固定 bps 分箱 L1 截面 | 2025-07 ~ 2026-10（16 个月） | 32 个 parquet，~245 MB | GitHub Release | 旧口径，勿与 vol8 混用 |
 | `pf-chain-data` | PF 5m 链上成交（11 列）+ meta | 2026-10-01 ~ 2026-12-27 | 月度 `pf_chain_2026-12.parquet` 1,270.2 MB（27 天，49,905,003 行）+ 每日 tag 10-01~12-12 | GitHub Release `bailiang0369/pf-chain-data` | `gh release download` / `pfdata.release_index` |
+| `pf-chain-15m-v1` | PF 15m 链上成交（同 11 列）+ meta | 2026-10-01 ~ 2026-12-27 | 3 个月度 parquet，合计 420.9 MB / 15,485,093 行 | GitHub Release `bailiang0369/pf-chain-data` | `gh release download` / `PF_TAG=pf-chain-15m-v1` |
 
 > 历史 `merged-features` 已退役，不再发布；新项目用 `vision-base` + `ob-dataset-vol8` 按
 > `close_time` 直接 join。完整说明见 [`DATA_ACCESS.md`](DATA_ACCESS.md) §2–§3。

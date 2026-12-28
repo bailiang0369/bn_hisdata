@@ -82,6 +82,11 @@ PF 链上成交不是币安 L0/L1/L2 体系，独立发布在 `bailiang0369/pf-c
 `pfdata.release_index.prepare_day_assets()` 自动兼容月度与每日 tag。schema 与取数见
 [`DATA_ACCESS.md`](DATA_ACCESS.md) §3.7。
 
+15m 版本另发布在独立 tag `pf-chain-15m-v1`（同合约、同 11 列 schema，`window` 为 15m 对齐秒，
+`PF_WINDOW_MIN=15` 生成），覆盖同样 `2026-10-01` ~ `2026-12-27`（88 天、15,485,093 行、
+420.9 MB）；消费端设 `PF_TAG=pf-chain-15m-v1` 即可复用 `prepare_day_assets()`。详见
+[`DATA_ACCESS.md`](DATA_ACCESS.md) §3.8。
+
 ## 6. 消费端用法
 
 ```python

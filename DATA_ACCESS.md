@@ -50,6 +50,7 @@
 | `data-YYYY-MM` | 订单簿重建中间态（每日 band+mid zip） | `2025-07` ~ `2026-12`（18 个月；12-20 源端缺失） | 每月 28–31 个 zip，合计 ~11.58 GB | GitHub Release `bn_hisdata` | 手动/批量（`run_orderbook.py`） |
 | `ob-features` | **历史**固定 bps 分箱 L1 截面（`b0..b4`） | `2025-07` ~ `2026-10`（16 个月） | 32 个 parquet，合计 ~245 MB | GitHub Release `bn_hisdata` | 已冻结；与 vol8 不可混用 |
 | `pf-chain-data` | PF 5m BTC Up/Down 链上 `OrderFilled` 逐笔成交 + 元数据 | `2026-10-01` ~ `2026-12-27` | 月度 `pf_chain_2026-12.parquet` 1,270.2 MB（49,905,003 行，27 天）+ `meta_2026-12.json`；历史每日 tag 10-01~12-12（73 天，19–45 MB/天） | GitHub Release `bailiang0369/pf-chain-data` | 手动/按需（`PROJECTS["pfchain"]`） |
+| `pf-chain-15m-v1` | PF 15m BTC Up/Down 链上成交（同 11 列） | `2026-10-01` ~ `2026-12-27` | 3 个月度 parquet，420.9 MB / 15,485,093 行 | GitHub Release `bailiang0369/pf-chain-data` | 手动/按需（`PROJECTS["pfchain15m*"]`） |
 
 说明：
 - `ob-dataset-vol8` / `ob-fine-1s` 的 1m/1s 窗口对齐（`2025-07` ~ `2026-12`）；订单簿链路目前是
@@ -424,6 +425,34 @@ assets = prepare_day_assets(rels, ["2026-11-30", "2026-12-27"], Path("./data/pf"
   P&L 互为相反数；手续费币种随 `side` 不同（见上表）。
 - 2026-12-27 之后的数据尚未抓取；补数需自备 BSC RPC（`PF_RPC_URLS="url|max_span|backtrack_h"`）
   与 `PF_API_KEY`，运行 `PROJECTS["pfchain"]`。
+
+### 3.8 `pf-chain-15m-v1`：PF 15m 链上成交
+
+与 5m 版**同一个合约、同一个 `OrderFilled` topic**，只是用 `btc-updown-15m-{ts}` 的
+token 映射筛选成交；字段 schema 与 §3.7 完全一致（11 列），`window` 为 UTC 15 分钟对齐秒。
+为不与 5m 月度资产混淆，发布在独立 tag `pf-chain-15m-v1`（仍在 `bailiang0369/pf-chain-data`）。
+
+**覆盖**：`2026-10-01` ~ `2026-12-27`（88 天，15,485,093 行，420.9 MB）：
+
+| 资产 | 天数 | 行数 | 大小 |
+|---|---|---|---|
+| `pf_chain_2026-10.parquet` + `meta_2026-10.json` | 31 | 5,165,581 | 135.7 MB |
+| `pf_chain_2026-11.parquet` + `meta_2026-11.json` | 30 | 4,985,594 | 136.5 MB |
+| `pf_chain_2026-12.parquet` + `meta_2026-12.json` | 27 | 5,333,918 | 148.7 MB |
+
+**获取**
+
+```bash
+gh release download pf-chain-15m-v1 -R bailiang0369/pf-chain-data \
+    -p 'pf_chain_2026-12.parquet' -D ./data/pf15m
+gh release download pf-chain-15m-v1 -R bailiang0369/pf-chain-data \
+    -p 'meta_2026-12.json' -D ./data/pf15m
+```
+
+**消费端切片**：`pfdata.release_index.prepare_day_assets()` 通过 `PF_TAG` 选择 tag，
+消费脚本设 `PF_TAG=pf-chain-15m-v1` 即可复用同一套切片逻辑（默认 `PF_TAG=pf-chain-v1` 对应 5m）。
+生产补数：`PROJECTS["pfchain15moct"]` / `pfchain15mnov` / `pfchain15mdec`，或给 `pfdata.daily`
+设 `PF_WINDOW_MIN=15 PF_TAG=pf-chain-15m-v1 OUT_DIR=/kaggle/working/pf_chain_15m`。
 
 ---
 
