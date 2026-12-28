@@ -37,9 +37,9 @@
 `binance_vision/kaggle/pipeline_1s_run.py`（`bn_bt/kaggle_launcher.py` 的
 `PROJECTS["vision1s"]`）。单日冒烟实测 `BTCUSDT 2026-12-20`：86,400 行、
 `close_time` 严格 1000ms 递增，与 1m `vision-base` 的右闭语义一致。
-2020-01-01~2026-12-23 已全量发布到 `byh850515/vision-1s-spot`（BTCUSDT/ETHUSDT 各 7 个年度
-parquet，共 14 个文件、约 5.83 GB；2024 起逐年行数=天数×86,400，2020~2023 因源端零星
-维护缺口分别少 0.24%~0.52%）。数据源实际可回溯到 2017-08（未回补）。
+2017-08~2026-12-23 已全量发布到 `byh850515/vision-1s-spot`（BTCUSDT/ETHUSDT 各 10 个年度
+parquet `*_1s_spot_{YYYY}.parquet`，共 20 个文件、约 6.84 GB；2024 起逐年行数=天数×86,400，
+2020~2023 因源端零星维护缺口分别少 0.24%~0.52%）。
 | L2 | lob | 1m | GitHub Release | `ob-dataset-vol8` | 无 |
 | L2 | lob | 10s | Kaggle Dataset | `byh850515/ob-fine-10s` | 30s / **H ≤ 5min** |
 | L2 | lob | 1s | Kaggle Dataset | `byh850515/ob-fine-1s` | 10s / **H ≤ 5min** |
@@ -73,6 +73,20 @@ Kaggle CPU 配额下 polars 已吃满核，多进程只增加 warmup 与 chunk �
 2026-04 缺 168 小时/581,793 秒、2026-05 缺 0 小时但 157,300 秒；其余月份缺秒 1.4k~13k。
 注意：Kaggle bootstrap 用 `importlib.import_module(entry).main()` 调用入口，多月循环必须在
 `main()` 内，写在 `if __name__ == "__main__"` 里不会执行。
+
+2026-12-27 独立校验（`ob_fine_validate.py` / `PROJECTS["obfine1sval"]`）发现并修复整小时边界
+覆盖 bug：R2 每小时文件在整点前约 100ms 带一条**限深初始快照**，落在上一小时最后一秒的桶里
+（`bucket=H-1000, close_time=H`）；月度 `unique(close_time, keep="last")` 让下一小时的快照行
+覆盖了上一小时末尾的真实盘口，导致 ~715/720 整小时边界的 `ob_q_bid/ob_n_bid` 严重偏小
+（如 2026-09-01 01:00 的 `n_bid` 应为 1589，旧产物只有 15）。修复：`process_hour` 新增
+`hour_start_ms`，丢弃 `bucket < hour_start_ms` 的越界桶，`ob_fine_run.py` 三处调用均传入。
+同一原始小时文件对照确认修复后与 1m `ob-dataset-vol8` 一致，回归测试见
+`features/test_ob_fine.py::test_process_hour_drops_leading_snapshot_of_previous_second`。
+考虑到只影响约 0.027% 行，历史 17 个月**没有重跑 R2**，而是用 `ob_fine_patch.py`
+（`PROJECTS["obfine1spatch"]`，6.4 分钟完成）从 1m `ob-dataset-vol8` 同 `close_time`
+补正整分钟/整小时边界行的 60 个 L1 非 sigma 列，并统一发布覆盖 `byh850515/ob-fine-1s`；
+sigma 派生列与 L2 滚动列保持原样。重跑 `obfine1sval` 全量校验：17 个月
+`core_pairs=4,459,614, core_bad=0, errors=0, derived_bad=0`（仅 3 处源端缺口 warning）。
 
 ## 3. 半衰期约束（写进元信息并由读取端强校验）
 
@@ -108,4 +122,4 @@ f = load_standard("L2", "lob", "10s", "BTCUSDT",
 PF 链上成交不是币安 L0/L1/L2 体系，独立发布在 `bailiang0369/pf-chain-data`：
 自 Phase 2 起固定 tag `pf-chain-v1` 下按月文件 `pf_chain_{YYYY-MM}.parquet` +
 `meta_{YYYY-MM}.json` 覆盖更新（跨月冻结），历史 `data-YYYY-MM-DD` tag 只读保留。
-详见 `bn_bt/pfchain/daily.py` 与 `bn_bt/pfchain/release_index.py`。
+详见 `pfdata/daily.py` 与 `pfdata/release_index.py`（本仓库；2026-12-28 由 `bn_bt/pfchain/` 迁入）。
