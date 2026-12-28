@@ -41,18 +41,18 @@
 
 | 数据 | 内容 / 粒度 | 覆盖范围 | 文件与体量 | 载体 / 位置 | 更新方式 |
 |---|---|---|---|---|---|
-| `vision-base` | 1m K 线（um+spot 合并，15 列），BTCUSDT/ETHUSDT | `2020-01-01` ~ `2026-12-26`（以 `DATA_STATUS.md` 为准） | 14 个年度 parquet，22–28 MB/个，合计 ~352 MB | GitHub Release `bn_hisdata` | **每日自动**（GitHub Actions，UTC 06:17） |
-| `vision-1s-spot` | 1s 现货 K 线（8 列），BTCUSDT/ETHUSDT | `2017-08-17` ~ `2026-12-24` | 20 个年度 parquet，合计 6.84 GB | Kaggle Dataset `byh850515/vision-1s-spot` | 手动/按需（`PROJECTS["vision1s"]`） |
-| `ob-dataset-vol8` | 1m 订单簿特征（185 列），BTCUSDT | `2025-07` ~ `2026-11`（17 个月） | 18 个文件：全窗口 `ob_BTCUSDT.parquet` 427.7 MB + 17 个月度（16–26 MB/个），合计 ~858 MB | GitHub Release `bn_hisdata` | 手动/月度（`run_features.py`） |
-| `ob-fine-1s` | 1s 订单簿特征（91 列），BTCUSDT 合约 | `2025-07` ~ `2026-11`（17 个月） | 17 个月度 parquet，473–640 MB/个，合计 10.45 GB | Kaggle Dataset `byh850515/ob-fine-1s` | 手动/多 kernel 并行（`obfine1s*`） |
-| `data-merged` | 原始窄带盘口分钟快照（band 长表 + mid 每分钟一行），futures/spot | `2025-07` ~ `2026-10`（16 个月） | 64 个 parquet（2 市场 × 2 类型 × 16 月），合计 ~10.5 GB | GitHub Release `bn_hisdata` | 手动/月度（`merge_run.py`） |
-| `ob-features-vol8` | 订单簿 L1 截面中间态，futures/spot | `2025-07` ~ `2026-11`（17 个月） | 34 个 parquet，合计 ~261 MB | GitHub Release `bn_hisdata` | 手动/月度（`run_features.py`） |
-| `data-YYYY-MM` | 订单簿重建中间态（每日 band+mid zip） | `2025-07` ~ `2026-11`（17 个月） | 每月 28–31 个 zip，合计 ~11.2 GB | GitHub Release `bn_hisdata` | 手动/批量（`run_orderbook.py`） |
+| `vision-base` | 1m K 线（um+spot 合并，15 列），BTCUSDT/ETHUSDT | `2020-01-01` ~ `2026-12-27`（以 `DATA_STATUS.md` 为准） | 14 个年度 parquet，22–28 MB/个，合计 ~352 MB | GitHub Release `bn_hisdata` | **每日自动**（GitHub Actions，UTC 06:17） |
+| `vision-1s-spot` | 1s 现货 K 线（8 列），BTCUSDT/ETHUSDT | `2017-08-17` ~ `2026-12-27` | 20 个年度 parquet，合计 6.84 GB | Kaggle Dataset `byh850515/vision-1s-spot` | 手动/按需（`PROJECTS["vision1s"]`） |
+| `ob-dataset-vol8` | 1m 订单簿特征（185 列），BTCUSDT | `2025-07` ~ `2026-12`（18 个月） | 19 个文件：全窗口 `ob_BTCUSDT.parquet` 448.3 MB + 18 个月度（16–26 MB/个），合计 ~900 MB | GitHub Release `bn_hisdata` | 手动/月度（`run_features.py`） |
+| `ob-fine-1s` | 1s 订单簿特征（91 列），BTCUSDT 合约 | `2025-07` ~ `2026-12`（18 个月） | 18 个月度 parquet，473–640 MB/个，合计 11.02 GB | Kaggle Dataset `byh850515/ob-fine-1s` | 手动/多 kernel 并行（`obfine1s*`） |
+| `data-merged` | 原始窄带盘口分钟快照（band 长表 + mid 每分钟一行），futures/spot | `2025-07` ~ `2026-12`（18 个月） | 72 个 parquet（2 市场 × 2 类型 × 18 月），合计 ~11.42 GB | GitHub Release `bn_hisdata` | 手动/月度（`merge_run.py`） |
+| `ob-features-vol8` | 订单簿 L1 截面中间态，futures/spot | `2025-07` ~ `2026-12`（18 个月） | 36 个 parquet，合计 ~273 MB | GitHub Release `bn_hisdata` | 手动/月度（`run_features.py`） |
+| `data-YYYY-MM` | 订单簿重建中间态（每日 band+mid zip） | `2025-07` ~ `2026-12`（18 个月；12-20 源端缺失） | 每月 28–31 个 zip，合计 ~11.58 GB | GitHub Release `bn_hisdata` | 手动/批量（`run_orderbook.py`） |
 | `ob-features` | **历史**固定 bps 分箱 L1 截面（`b0..b4`） | `2025-07` ~ `2026-10`（16 个月） | 32 个 parquet，合计 ~245 MB | GitHub Release `bn_hisdata` | 已冻结；与 vol8 不可混用 |
-| `pf-chain-data` | PF 5m BTC Up/Down 链上 `OrderFilled` 逐笔成交 + 元数据 | `2026-10-01` ~ `2026-12-24` | 月度 `pf_chain_2026-12.parquet` 1,060.7 MB（43,441,889 行，24 天）+ `meta_2026-12.json`；历史每日 tag 10-01~12-12（73 天，19–45 MB/天） | GitHub Release `bailiang0369/pf-chain-data` | 手动/按需（`PROJECTS["pfchain"]`） |
+| `pf-chain-data` | PF 5m BTC Up/Down 链上 `OrderFilled` 逐笔成交 + 元数据 | `2026-10-01` ~ `2026-12-27` | 月度 `pf_chain_2026-12.parquet` 1,270.2 MB（49,905,003 行，27 天）+ `meta_2026-12.json`；历史每日 tag 10-01~12-12（73 天，19–45 MB/天） | GitHub Release `bailiang0369/pf-chain-data` | 手动/按需（`PROJECTS["pfchain"]`） |
 
 说明：
-- `ob-dataset-vol8` / `ob-fine-1s` 的 1m/1s 窗口对齐（`2025-07` ~ `2026-11`）；订单簿链路目前是
+- `ob-dataset-vol8` / `ob-fine-1s` 的 1m/1s 窗口对齐（`2025-07` ~ `2026-12`）；订单簿链路目前是
   **手动/月度重建**，不是每日自动更新。
 - 历史 `merged-features`（订单簿 + K 线合并宽表）已退役，不再发布；新项目用
   `vision-base` + `ob-dataset-vol8` 自己 join（见 §6）。
@@ -70,8 +70,8 @@ https://github.com/bailiang0369/pf-chain-data/releases/download/<tag>/<asset>
 
 ```
 https://github.com/bailiang0369/bn_hisdata/releases/download/vision-base/BTCUSDT_1m_klines_2026.parquet
-https://github.com/bailiang0369/bn_hisdata/releases/download/ob-dataset-vol8/ob_BTCUSDT_2026-11.parquet
-https://github.com/bailiang0369/bn_hisdata/releases/download/data-merged/binance_futures_minute_band_mid_2026-10.parquet
+https://github.com/bailiang0369/bn_hisdata/releases/download/ob-dataset-vol8/ob_BTCUSDT_2026-12.parquet
+https://github.com/bailiang0369/bn_hisdata/releases/download/data-merged/binance_futures_minute_band_mid_2026-12.parquet
 https://github.com/bailiang0369/pf-chain-data/releases/download/pf-chain-v1/pf_chain_2026-12.parquet
 ```
 
@@ -81,7 +81,7 @@ https://github.com/bailiang0369/pf-chain-data/releases/download/pf-chain-v1/pf_c
 
 ### 3.1 `vision-base`：1m K 线（合约 + 现货，15 列）
 
-**覆盖**：BTCUSDT / ETHUSDT，`2020-01-01` ~ 最新（每日自动更新，当前 `2026-12-26`）。
+**覆盖**：BTCUSDT / ETHUSDT，`2020-01-01` ~ 最新（每日自动更新，当前 `2026-12-27`）。
 按自然年一个文件 `{SYMBOL}_1m_klines_{YYYY}.parquet`；**当年文件持续增长，跨年后冻结**。
 
 **获取**
@@ -129,7 +129,7 @@ k_all = load_raw("BTCUSDT", kline_from=2020, gran="1m")
 
 ### 3.2 `vision-1s-spot`：1s 现货 K 线（8 列）
 
-**覆盖**：BTCUSDT / ETHUSDT，`2017-08-17` ~ `2026-12-24`。按自然年一个文件
+**覆盖**：BTCUSDT / ETHUSDT，`2017-08-17` ~ `2026-12-27`。按自然年一个文件
 `{SYMBOL}_1s_spot_{YYYY}.parquet`；2024 起逐年行数 = 天数 × 86,400，2020–2023 因源端零星
 维护缺口分别少 0.24%–0.52%。**只有现货有 1s K 线**（合约 `futures/um/.../1s/` 实测 404）。
 
@@ -159,33 +159,33 @@ s = load_standard("L1", "kline", "1s", "BTCUSDT", periods=["2026"])
 | `count` | Int32 | 成交笔数 |
 
 **注意**
-- 2017 年文件从 `2017-08-17` 开始（源站起点）；2026 文件覆盖到 `2026-12-24`（358 天，
-  30,931,200 行），之后需手动跑增量更新（`PROJECTS["vision1s"]`）。
+- 2017 年文件从 `2017-08-17` 开始（源站起点）；2026 文件覆盖到 `2026-12-27`（361 天，
+  31,190,400 行），之后需手动跑增量更新（`PROJECTS["vision1s"]`）。
 - 1s 是 L1 原始序列，**不设 horizon 限制**（半衰期约束只作用于细粒度盘口 L2）。
 - 2024 起逐年完整；若做长历史严格连续回测，先自行检查 `close_time` 缺口。
 
 ### 3.3 `ob-dataset-vol8`：1m 订单簿特征（185 列）
 
-**覆盖**：BTCUSDT，`2025-07` ~ `2026-11`（17 个月）。主键 `close_time`，与 `vision-base`
+**覆盖**：BTCUSDT，`2025-07` ~ `2026-12`（18 个月）。主键 `close_time`，与 `vision-base`
 **同键同语义，直接 `join(on="close_time")`**，不需要减 60000。
 
 **获取**
 
 ```bash
-# 全窗口单文件（推荐，427.7 MB，约 74.3 万行）
+# 全窗口单文件（推荐，448.3 MB，约 78.0 万行）
 python tools/fetch_release.py --tag ob-dataset-vol8 \
     --pattern 'ob_BTCUSDT.parquet' --dest ./data/ob
 
 # 只要一个月（16–26 MB）
 python tools/fetch_release.py --tag ob-dataset-vol8 \
-    --pattern 'ob_BTCUSDT_2026-11.parquet' --dest ./data/ob
+    --pattern 'ob_BTCUSDT_2026-12.parquet' --dest ./data/ob
 
 python tools/fetch_release.py --tag ob-dataset-vol8 --list
 ```
 
 ```python
 from quant_core.data import load_standard
-ob = load_standard("L2", "lob", "1m", "BTCUSDT", periods=["2026-11"])
+ob = load_standard("L2", "lob", "1m", "BTCUSDT", periods=["2026-12"])
 ```
 
 **列构成**：`1 + 90 + 90 + 4 = 185`——`close_time` + futures 块（前缀 `ob_f_`）+ spot 块
@@ -226,15 +226,15 @@ ob = load_standard("L2", "lob", "1m", "BTCUSDT", periods=["2026-11"])
 
 ### 3.4 `ob-fine-1s`：1s 订单簿特征（91 列）
 
-**覆盖**：BTCUSDT 合约（`binance_futures`），`2025-07` ~ `2026-11`（17 个月）。
-月度文件 `ob_v8_BTCUSDT_1s_{YYYY-MM}.parquet`，每月约 242–268 万行（连续 1s 网格），
-473–640 MB/个，合计 10.45 GB。
+**覆盖**：BTCUSDT 合约（`binance_futures`），`2025-07` ~ `2026-12`（18 个月）。
+月度文件 `ob_v8_BTCUSDT_1s_{YYYY-MM}.parquet`，每月约 233–268 万行（连续 1s 网格），
+473–640 MB/个，合计 11.02 GB。
 
 **获取**（Kaggle Dataset，按月单文件下载，单月约 600 MB）
 
 ```bash
 kaggle datasets download -d byh850515/ob-fine-1s \
-    -f ob_v8_BTCUSDT_1s_2026-11.parquet -p ./data/ob1s --unzip
+    -f ob_v8_BTCUSDT_1s_2026-12.parquet -p ./data/ob1s --unzip
 
 kaggle datasets files byh850515/ob-fine-1s
 ```
@@ -245,7 +245,7 @@ from quant_core.data import load_standard, get_spec, assert_horizon
 spec = get_spec("L2", "lob", "1s")
 assert_horizon(spec, 3)          # OK；传 15 会拒绝
 f = load_standard("L2", "lob", "1s", "BTCUSDT",
-                  periods=["2026-11"], horizon_min=3)
+                  periods=["2026-12"], horizon_min=3)
 ```
 
 **Schema（91 列）**：`close_time` + 90 个 `ob_*` 特征列。列名/公式与 1m `ob-dataset-vol8` 的
@@ -260,14 +260,14 @@ f = load_standard("L2", "lob", "1s", "BTCUSDT",
   vol bucket 的 7d/60m 中位数在分钟边界子序列上算后 `join_asof(backward)` 映射回秒。
 - 连续 1s 网格：源端缺秒 `ob_mid=null` 且 `ob_missing=1`（不是删行）。2026-03/04/05 有较大
   源端缺口（2026-04 约缺 168 小时 / 581,793 秒，文件也明显更小），其余月份缺秒 1.4k–13k。
-- 17 个月已做独立全量校验（`ob_fine_validate.py`）：`core_pairs=4,459,614, core_bad=0,
+- 前 17 个月已做独立全量校验（`ob_fine_validate.py`）：`core_pairs=4,459,614, core_bad=0,
   errors=0, derived_bad=0`，仅 3 处源端缺口 warning；整分钟/整小时边界行已从 1m
   `ob-dataset-vol8` 同 `close_time` 补正 60 个 L1 非 sigma 列（`ob_fine_patch.py`）。
 - **半衰期约束**：1s 盘口半衰期约 10s，只服务 H=3/5min，禁止进入 15m/30m/日线模型。
 
 ### 3.5 `data-merged`：原始窄带盘口分钟快照
 
-**覆盖**：`binance_futures` / `binance_spot`，`2025-07` ~ `2026-10`（16 个月）。
+**覆盖**：`binance_futures` / `binance_spot`，`2025-07` ~ `2026-12`（18 个月）。
 每个市场每月两个文件：
 
 - `{market}_minute_band_{YYYY-MM}.parquet`（长表：每分钟 × 每档，约 230 MB/月）
@@ -280,7 +280,7 @@ python tools/fetch_release.py --tag data-merged \
     --pattern 'binance_futures_minute_band_mid_*.parquet' --dest ./data/ob
 
 python tools/fetch_release.py --tag data-merged \
-    --pattern 'binance_futures_minute_band_2026-10.parquet' --dest ./data/ob
+    --pattern 'binance_futures_minute_band_2026-12.parquet' --dest ./data/ob
 
 python tools/fetch_release.py --tag data-merged --list
 ```
@@ -321,8 +321,8 @@ python tools/fetch_release.py --tag data-merged --list
 
 | 数据 | 内容 | 覆盖 | 获取 |
 |---|---|---|---|
-| `ob-features-vol8` | 订单簿 L1 截面（每交易所各自一份，34 个 parquet，~261 MB） | `2025-07` ~ `2026-11` | `python tools/fetch_release.py --tag ob-features-vol8 --pattern 'ob_features_binance_futures_2026-11.parquet' --dest ./data/l1` |
-| `data-YYYY-MM` | 每日重建 zip（`{YYYY-MM-DD}.zip`，含当天 futures/spot band+mid），17 个 release，~11.2 GB | `2025-07` ~ `2026-11` | `python tools/fetch_release.py --tag data-2026-11 --pattern '2026-11-30.zip' --dest ./data/raw` |
+| `ob-features-vol8` | 订单簿 L1 截面（每交易所各自一份，36 个 parquet，~273 MB） | `2025-07` ~ `2026-12` | `python tools/fetch_release.py --tag ob-features-vol8 --pattern 'ob_features_binance_futures_2026-12.parquet' --dest ./data/l1` |
+| `data-YYYY-MM` | 每日重建 zip（`{YYYY-MM-DD}.zip`，含当天 futures/spot band+mid），18 个 release，~11.58 GB | `2025-07` ~ `2026-12`（12-20 源端缺失） | `python tools/fetch_release.py --tag data-2026-12 --pattern '2026-12-27.zip' --dest ./data/raw` |
 | `ob-features` | **历史**固定 bps 分箱（`b0..b4`）L1 截面，32 个 parquet，~245 MB | `2025-07` ~ `2026-10` | `python tools/fetch_release.py --tag ob-features --list` |
 
 > 警告：`ob-features` 是旧固定 bps 口径，与 `ob-features-vol8` / `ob-dataset-vol8` **不可混用**。
@@ -333,18 +333,18 @@ python tools/fetch_release.py --tag data-merged --list
 独立发布仓 `bailiang0369/pf-chain-data`（不在 `bn_hisdata` Release 里，也不属于币安 L0/L1/L2）。
 抓取的是 BNB Chain 上交易所合约的 `OrderFilled` 事件，只保留 `btc-updown-5m-*` 市场成交。
 
-**覆盖**：`2026-10-01` ~ `2026-12-24`。
+**覆盖**：`2026-10-01` ~ `2026-12-27`。
 
 | 位置 | 资产 | 说明 |
 |---|---|---|
-| 固定 tag `pf-chain-v1` | `pf_chain_2026-12.parquet`（1,060.7 MB，43,441,889 行）+ `meta_2026-12.json`（6 KB） | 月度文件，覆盖 `2026-12-01` ~ `2026-12-24`（24 天）；当月覆盖上传、跨月冻结 |
+| 固定 tag `pf-chain-v1` | `pf_chain_2026-12.parquet`（1,270.2 MB，49,905,003 行）+ `meta_2026-12.json`（~6 KB） | 月度文件，覆盖 `2026-12-01` ~ `2026-12-27`（27 天）；当月覆盖上传、跨月冻结 |
 | 历史每日 tag `data-YYYY-MM-DD` | `pf_chain_{day}.parquet`（19–45 MB）+ `meta_{day}.json`（~0.2 MB） | `2026-10-01` ~ `2026-12-12`（73 天）只读保留 |
 | `l2-2026-12-05-07` | `pf_l2_snapshots_120507.tar.gz`（6.4 MB） | 该 3 天的原始 L2 盘口快照（研究用，非标准成交表） |
 
 **获取**
 
 ```bash
-# 月度文件（2026-12 全部 24 天）
+# 月度文件（2026-12 全部 27 天）
 gh release download pf-chain-v1 -R bailiang0369/pf-chain-data \
     -p 'pf_chain_2026-12.parquet' -D ./data/pf
 gh release download pf-chain-v1 -R bailiang0369/pf-chain-data \
@@ -391,7 +391,7 @@ def dl(url, dest):
         tmp.replace(dest)
     return dest
 
-assets = prepare_day_assets(rels, ["2026-11-30", "2026-12-24"], Path("./data/pf"), dl)
+assets = prepare_day_assets(rels, ["2026-11-30", "2026-12-27"], Path("./data/pf"), dl)
 # assets[day] = {"parquet": Path(.../pf_chain_{day}.parquet), "meta": Path(.../meta_{day}.json)}
 ```
 
@@ -422,7 +422,7 @@ assets = prepare_day_assets(rels, ["2026-11-30", "2026-12-24"], Path("./data/pf"
 - `window` 是**秒**，币安 K 线 `close_time` 是**毫秒**，join 前先 `window * 1000`。
 - 链上成交有 maker/taker 两侧方向语义：`side` 是 taker 方向，`maker` 与 `taker` 的
   P&L 互为相反数；手续费币种随 `side` 不同（见上表）。
-- 2026-12-25 之后的数据尚未抓取；补数需自备 BSC RPC（`PF_RPC_URLS="url|max_span|backtrack_h"`）
+- 2026-12-27 之后的数据尚未抓取；补数需自备 BSC RPC（`PF_RPC_URLS="url|max_span|backtrack_h"`）
   与 `PF_API_KEY`，运行 `PROJECTS["pfchain"]`。
 
 ---
@@ -500,12 +500,12 @@ k = load_standard("L1", "kline", "1m", "BTCUSDT", periods=[2025, 2026])
 s = load_standard("L1", "kline", "1s", "BTCUSDT", periods=["2026"])
 
 # 1m 订单簿特征（GitHub Release，月度文件）
-ob = load_standard("L2", "lob", "1m", "BTCUSDT", periods=["2026-11"])
+ob = load_standard("L2", "lob", "1m", "BTCUSDT", periods=["2026-12"])
 
 # 1s 订单簿特征（Kaggle Dataset，月度单文件；horizon 必须 <=5）
 spec = get_spec("L2", "lob", "1s")
 assert_horizon(spec, 3)
-f = load_standard("L2", "lob", "1s", "BTCUSDT", periods=["2026-11"], horizon_min=3)
+f = load_standard("L2", "lob", "1s", "BTCUSDT", periods=["2026-12"], horizon_min=3)
 ```
 
 当前规格表（`quant_core.data.spec_table()`）：
@@ -513,10 +513,10 @@ f = load_standard("L2", "lob", "1s", "BTCUSDT", periods=["2026-11"], horizon_min
 | layer | kind | gran | 市场 | 载体 | source | 时间列 | 半衰期 / horizon 上限 | 当前发布状态 |
 |---|---|---|---|---|---|---|---|---|
 | L1 | kline | 1m | um+spot | GitHub Release | `vision-base` | `close_time` | 无 | 14 文件，2020 ~ 最新 |
-| L1 | kline | 1s | spot | Kaggle Dataset | `byh850515/vision-1s-spot` | `close_time` | 无 | 20 文件，2017-08 ~ 2026-12-24 |
-| L2 | lob | 1m | futures+spot | GitHub Release | `ob-dataset-vol8` | `close_time` | 无 | 18 文件，2025-07 ~ 2026-11 |
+| L1 | kline | 1s | spot | Kaggle Dataset | `byh850515/vision-1s-spot` | `close_time` | 无 | 20 文件，2017-08 ~ 2026-12-27 |
+| L2 | lob | 1m | futures+spot | GitHub Release | `ob-dataset-vol8` | `close_time` | 无 | 19 文件，2025-07 ~ 2026-12 |
 | L2 | lob | 10s | futures+spot | Kaggle Dataset | `byh850515/ob-fine-10s` | `close_time` | 30s / **H ≤ 5min** | **规格预留，尚未发布** |
-| L2 | lob | 1s | futures+spot | Kaggle Dataset | `byh850515/ob-fine-1s` | `close_time` | 10s / **H ≤ 5min** | 17 文件，2025-07 ~ 2026-11 |
+| L2 | lob | 1s | futures+spot | Kaggle Dataset | `byh850515/ob-fine-1s` | `close_time` | 10s / **H ≤ 5min** | 18 文件，2025-07 ~ 2026-12 |
 
 - `QUANT_CACHE_DIR` 可覆盖本地缓存根目录；未设置时按常见布局查找，最后回退 `./data/vision`。
 - `load_standard(..., periods=None)` 默认只取当前年（year 类）或最近 1 个月（month 类），
@@ -616,7 +616,7 @@ assert k.select(pl.col("bucket").diff().drop_nulls().max()).collect().item() == 
 - **把 `bucket` / `close_time` 当 datetime 用** → 都是 Int64 ms（PF 的 `window` 是 Int64 秒）。
   `pl.from_epoch(pl.col("close_time"), time_unit="ms")` 转。
 - **只用单月文件切训练/测试窗口** → 边界偏一分钟（见 §4）。全量拼完再切。
-- **整包下载 Kaggle Dataset** → `vision-1s-spot` 6.84 GB、`ob-fine-1s` 10.45 GB；
+- **整包下载 Kaggle Dataset** → `vision-1s-spot` 6.84 GB、`ob-fine-1s` 11.02 GB；
   一定用 `-f <file>` 单文件下载或 `load_standard(periods=[...])`。
 - **把 1s 盘口特征用到 15m/30m/日线** → 半衰期约 10s，`load_standard(..., horizon_min=15)`
   会直接拒绝；1s 现货 K 线不受此限。

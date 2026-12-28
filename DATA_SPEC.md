@@ -30,11 +30,11 @@
 
 | layer | kind | gran | market | 载体 | source | 时间列 | 半衰期 / horizon 上限 | 当前发布状态 |
 |---|---|---|---|---|---|---|---|---|
-| L1 | kline | 1m | um+spot | GitHub Release | `vision-base` | `close_time` | 无 | 14 文件，2020-01 ~ 2026-12-26（每日自动更新） |
-| L1 | kline | 1s | spot | Kaggle Dataset | `byh850515/vision-1s-spot` | `close_time` | 无（L1 原始序列不限制） | 20 文件，2017-08-17 ~ 2026-12-24 |
-| L2 | lob | 1m | futures+spot | GitHub Release | `ob-dataset-vol8` | `close_time` | 无 | 18 文件，2025-07 ~ 2026-11 |
+| L1 | kline | 1m | um+spot | GitHub Release | `vision-base` | `close_time` | 无 | 14 文件，2020-01 ~ 2026-12-27（每日自动更新） |
+| L1 | kline | 1s | spot | Kaggle Dataset | `byh850515/vision-1s-spot` | `close_time` | 无（L1 原始序列不限制） | 20 文件，2017-08-17 ~ 2026-12-27 |
+| L2 | lob | 1m | futures+spot | GitHub Release | `ob-dataset-vol8` | `close_time` | 无 | 19 文件，2025-07 ~ 2026-12 |
 | L2 | lob | 10s | futures+spot | Kaggle Dataset | `byh850515/ob-fine-10s` | `close_time` | 30s / **H ≤ 5min** | **规格预留，尚未发布** |
-| L2 | lob | 1s | futures+spot | Kaggle Dataset | `byh850515/ob-fine-1s` | `close_time` | 10s / **H ≤ 5min** | 17 文件，2025-07 ~ 2026-11 |
+| L2 | lob | 1s | futures+spot | Kaggle Dataset | `byh850515/ob-fine-1s` | `close_time` | 10s / **H ≤ 5min** | 18 文件，2025-07 ~ 2026-12 |
 
 > 注：`ob-fine-1s` 实际只发布 `binance_futures` BTCUSDT 的 futures 块（91 列 = `close_time` + 90 `ob_*`），
 > 公式与 1m `ob-dataset-vol8` futures 块同义，列名前缀从 `ob_f_` 换成裸 `ob_`。
@@ -45,16 +45,16 @@
 标准化年度 parquet → `byh850515/vision-1s-spot`），Kaggle 入口 `pipeline_1s_run.py`
 （`PROJECTS["vision1s"]`，slug `byh850515/vision-spot-1s-klines-l1`，`repos="bn_hisdata"`）。
 单日冒烟实测 `BTCUSDT 2026-12-20`：86,400 行、`close_time` 严格 1000ms 递增，与 1m
-`vision-base` 的右闭语义一致。2017-08-17~2026-12-24 已全量发布（BTCUSDT/ETHUSDT 各 10 个年度
+`vision-base` 的右闭语义一致。2017-08-17~2026-12-27 已全量发布（BTCUSDT/ETHUSDT 各 10 个年度
 parquet，共 20 个文件、6.84 GB；2024 起逐年行数 = 天数 × 86,400，2020~2023 因源端零星维护缺口
-分别少 0.24%~0.52%；2026 文件覆盖 358 天到 12-24）。增量更新流程：先列线上 Dataset 文件 →
+分别少 0.24%~0.52%；2026 文件覆盖 361 天到 12-27）。增量更新流程：先列线上 Dataset 文件 →
 逐个 `-f` 下载 staging → 合并 UTC 昨天 → 整包 `datasets version`；seeding 未全部成功拒绝发布。
 
 **1s 细粒度盘口特征**：`features/ob_fine.py`（1s sparse 重建 → ±band+mid → 30 分钟 1s 对数收益
 std 的 sigma → vol8 分箱 → `l1_from_bin_agg` → 月度连续 1s reindex → L2）+ 顶层入口
 `ob_fine_run.py`（`PROJECTS["obfine1s"]`，逐小时拉 R2 流式处理，月度文件
 `ob_v8_{SYMBOL}_1s_{YYYY-MM}.parquet` → `byh850515/ob-fine-1s`，seeding 失败拒绝发布）。
-17 个月（2025-07 ~ 2026-11）已构建并统一发布：每月 259 万行级、91 列、473–640 MB，合计 10.45 GB；
+18 个月（2025-07 ~ 2026-12）已构建并统一发布：每月 233–268 万行级、91 列、473–640 MB，合计 11.02 GB；
 源端缺口以 `ob_missing=1` 保留在连续 1s 网格上（2026-03 缺 33 小时/13,132 秒、2026-04 缺
 168 小时/581,793 秒、2026-05 缺 157,300 秒，其余月份缺秒 1.4k~13k）。
 整小时边界覆盖 bug 已修复（`process_hour` 增加 `hour_start_ms` 剔除下一小时文件整点前的限深
@@ -76,7 +76,7 @@ std 的 sigma → vol8 分箱 → `l1_from_bin_agg` → 月度连续 1s reindex 
 PF 链上成交不是币安 L0/L1/L2 体系，独立发布在 `bailiang0369/pf-chain-data`：
 固定 tag `pf-chain-v1` 下按月文件 `pf_chain_{YYYY-MM}.parquet` + `meta_{YYYY-MM}.json`
 覆盖更新（跨月冻结），历史 `data-YYYY-MM-DD` tag 只读保留；当前已覆盖
-`2026-10-01` ~ `2026-12-24`（2026-12 为月度文件 24 天；10-01~12-12 另有每日 tag）。
+`2026-10-01` ~ `2026-12-27`（2026-12 为月度文件 27 天、49,905,003 行；10-01~12-12 另有每日 tag）。
 抓取/发布/切片代码在**本仓库** `pfdata/`（2026-12-28 由 `bn_bt/pfchain/` 迁入）：
 `pfdata/daily.py`、`pfdata/seed_month.py`、`pfdata/release_index.py`；消费端统一用
 `pfdata.release_index.prepare_day_assets()` 自动兼容月度与每日 tag。schema 与取数见
@@ -94,13 +94,13 @@ k = load_standard("L1", "kline", "1m", "BTCUSDT", periods=[2025, 2026])
 s = load_standard("L1", "kline", "1s", "BTCUSDT", periods=["2026"])
 
 # 1m 订单簿特征
-ob = load_standard("L2", "lob", "1m", "BTCUSDT", periods=["2026-11"])
+ob = load_standard("L2", "lob", "1m", "BTCUSDT", periods=["2026-12"])
 
 # 1s 盘口特征：显式声明 horizon，超 5min 会直接拒绝
 spec = get_spec("L2", "lob", "1s")
 assert_horizon(spec, 3)
 f = load_standard("L2", "lob", "1s", "BTCUSDT",
-                  periods=["2026-11"], horizon_min=3)
+                  periods=["2026-12"], horizon_min=3)
 ```
 
 - `QUANT_CACHE_DIR` 可覆盖本地缓存根目录；未设置时按常见布局查找，最后回退 `./data/vision`。

@@ -11,15 +11,15 @@ Kaggle Dataset，下游项目直接取数，**不需要 clone 本仓库重跑管
 
 | 数据 | 内容 | 覆盖 | 文件 / 体量 | 载体 | 怎么取 |
 |---|---|---|---|---|---|
-| `vision-base` | 1m K 线（um+spot，15 列），BTCUSDT/ETHUSDT | 2020-01-01 ~ 2026-12-26（每日自动更新，见 `DATA_STATUS.md`） | 14 个年度 parquet，~352 MB | GitHub Release | `tools/fetch_release.py` / `load_standard` |
-| `vision-1s-spot` | 1s 现货 K 线（8 列），BTCUSDT/ETHUSDT | 2017-08-17 ~ 2026-12-24 | 20 个年度 parquet，6.84 GB | Kaggle Dataset `byh850515/vision-1s-spot` | `kaggle datasets download -f` / `load_standard` |
-| `ob-dataset-vol8` | 1m 订单簿特征（185 列），BTCUSDT | 2025-07 ~ 2026-11（17 个月） | 全窗口 427.7 MB + 17 个月度，合计 ~858 MB | GitHub Release | `fetch_release.py` / `load_standard` |
-| `ob-fine-1s` | 1s 订单簿特征（91 列），BTCUSDT 合约 | 2025-07 ~ 2026-11（17 个月） | 17 个月度，合计 10.45 GB | Kaggle Dataset `byh850515/ob-fine-1s` | 单文件下载 / `load_standard`（H≤5min） |
-| `data-merged` | 原始窄带盘口分钟快照（band + mid），futures/spot | 2025-07 ~ 2026-10（16 个月） | 64 个 parquet，~10.5 GB | GitHub Release | `fetch_release.py`（仅自定义特征时用） |
-| `ob-features-vol8` | 订单簿 L1 截面中间态，futures/spot | 2025-07 ~ 2026-11（17 个月） | 34 个 parquet，~261 MB | GitHub Release | `fetch_release.py` |
-| `data-YYYY-MM` | 订单簿重建中间态（每日 zip） | 2025-07 ~ 2026-11（17 个月） | 17 个 release，~11.2 GB | GitHub Release | 仅重跑管线/排障 |
+| `vision-base` | 1m K 线（um+spot，15 列），BTCUSDT/ETHUSDT | 2020-01-01 ~ 2026-12-27（每日自动更新，见 `DATA_STATUS.md`） | 14 个年度 parquet，~352 MB | GitHub Release | `tools/fetch_release.py` / `load_standard` |
+| `vision-1s-spot` | 1s 现货 K 线（8 列），BTCUSDT/ETHUSDT | 2017-08-17 ~ 2026-12-27 | 20 个年度 parquet，6.84 GB | Kaggle Dataset `byh850515/vision-1s-spot` | `kaggle datasets download -f` / `load_standard` |
+| `ob-dataset-vol8` | 1m 订单簿特征（185 列），BTCUSDT | 2025-07 ~ 2026-12（18 个月） | 全窗口 448.3 MB + 18 个月度，合计 ~900 MB | GitHub Release | `fetch_release.py` / `load_standard` |
+| `ob-fine-1s` | 1s 订单簿特征（91 列），BTCUSDT 合约 | 2025-07 ~ 2026-12（18 个月） | 18 个月度，合计 ~11.02 GB | Kaggle Dataset `byh850515/ob-fine-1s` | 单文件下载 / `load_standard`（H≤5min） |
+| `data-merged` | 原始窄带盘口分钟快照（band + mid），futures/spot | 2025-07 ~ 2026-12（18 个月） | 72 个 parquet，~11.42 GB | GitHub Release | `fetch_release.py`（仅自定义特征时用） |
+| `ob-features-vol8` | 订单簿 L1 截面中间态，futures/spot | 2025-07 ~ 2026-12（18 个月） | 36 个 parquet，~273 MB | GitHub Release | `fetch_release.py` |
+| `data-YYYY-MM` | 订单簿重建中间态（每日 zip） | 2025-07 ~ 2026-12（18 个月；12-20 源端缺失） | 18 个 release，~11.58 GB | GitHub Release | 仅重跑管线/排障 |
 | `ob-features` | **历史**固定 bps 分箱 L1 截面 | 2025-07 ~ 2026-10（16 个月） | 32 个 parquet，~245 MB | GitHub Release | 旧口径，勿与 vol8 混用 |
-| `pf-chain-data` | PF 5m 链上成交（11 列）+ meta | 2026-10-01 ~ 2026-12-24 | 月度 `pf_chain_2026-12.parquet` 1,060.7 MB（24 天）+ 每日 tag 10-01~12-12 | GitHub Release `bailiang0369/pf-chain-data` | `gh release download` / `pfdata.release_index` |
+| `pf-chain-data` | PF 5m 链上成交（11 列）+ meta | 2026-10-01 ~ 2026-12-27 | 月度 `pf_chain_2026-12.parquet` 1,270.2 MB（27 天，49,905,003 行）+ 每日 tag 10-01~12-12 | GitHub Release `bailiang0369/pf-chain-data` | `gh release download` / `pfdata.release_index` |
 
 > 历史 `merged-features` 已退役，不再发布；新项目用 `vision-base` + `ob-dataset-vol8` 按
 > `close_time` 直接 join。完整说明见 [`DATA_ACCESS.md`](DATA_ACCESS.md) §2–§3。
@@ -35,15 +35,15 @@ python tools/fetch_release.py --tag ob-dataset-vol8 --pattern 'ob_BTCUSDT.parque
 
 # 1s 订单簿特征（Kaggle Dataset，只拉一个月，不要整包下载）
 kaggle datasets download -d byh850515/ob-fine-1s \
-    -f ob_v8_BTCUSDT_1s_2026-11.parquet -p ./data/ob1s --unzip
+    -f ob_v8_BTCUSDT_1s_2026-12.parquet -p ./data/ob1s --unzip
 ```
 
 ```python
 from quant_core.data import load_standard
 k  = load_standard("L1", "kline", "1m", "BTCUSDT", periods=[2025, 2026])
 s  = load_standard("L1", "kline", "1s", "BTCUSDT", periods=["2026"])
-ob = load_standard("L2", "lob", "1m", "BTCUSDT", periods=["2026-11"])
-f1 = load_standard("L2", "lob", "1s", "BTCUSDT", periods=["2026-11"], horizon_min=3)
+ob = load_standard("L2", "lob", "1m", "BTCUSDT", periods=["2026-12"])
+f1 = load_standard("L2", "lob", "1s", "BTCUSDT", periods=["2026-12"], horizon_min=3)
 ```
 
 ## 仓库模块
