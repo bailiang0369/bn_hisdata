@@ -19,6 +19,7 @@
   MONTHS       逗号分隔的多个月份（如 2026-11,2026-12），逐月顺序执行并增量发布
   BAND         默认 0.003（±0.3% 窄带）
   MAX_HOURS    0=整月（默认）；>0 只处理前 N 小时（smoke，强制不发布）
+  END_DATE     YYYY-MM-DD（UTC）：把月内天数截到最后完整日，支持月中增量发布
   FEATSET      默认 ob_v8
   KEEP_EXISTING 1（默认）= 发布前把线上现有月度文件拉回 staging，失败拒绝发布
   PUBLISH      1=发布/更新 Dataset（默认 1；MAX_HOURS>0 时强制 0）
@@ -455,10 +456,17 @@ def _main_single() -> int:
     y, m = (int(x) for x in month.split("-"))
     a = ddate(y, m, 1)
     b = ddate(y + (m == 12), m % 12 + 1, 1)
+    end_date = os.environ.get("END_DATE", "").strip()
+    if end_date:
+        last = ddate.fromisoformat(end_date)
+        b = min(b - timedelta(days=1), last) + timedelta(days=1)
+        if b <= a:
+            raise SystemExit(f"END_DATE={end_date} 超出 {month} 范围")
     days = [a + timedelta(days=i) for i in range((b - a).days)]
     total_hours = len(days) * 24
     fname = f"{featset}_{symbol}_1s_{month}.parquet"
-    log(f"ob_fine {exchange} {symbol} {month} days={len(days)} band={band} "
+    log(f"ob_fine {exchange} {symbol} {month} days={len(days)} "
+        f"({days[0]}..{days[-1]}) band={band} "
         f"max_hours={max_hours or 'all'} publish={publish} keep_existing={keep_existing} "
         f"workers={workers} polars_threads={os.environ.get('POLARS_MAX_THREADS', 'auto')} "
         f"out={out_dir} dataset={DATASET} file={fname}"

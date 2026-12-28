@@ -42,7 +42,8 @@ GH_API = "https://api.github.com"
 GH_UPLOAD = "https://uploads.github.com"
 HDRS = {"Authorization": f"Bearer {GH_TOKEN}", "Accept": "application/vnd.github+json"}
 
-START, END = "2025-07-01", "2026-10-20"
+START = os.environ.get("START", "2025-07-01")
+END = os.environ.get("END", "2026-12-27")
 WORK = Path("/kaggle/working")
 DATA = WORK / "data"
 OUT = WORK / "monthly_out"

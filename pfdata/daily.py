@@ -590,7 +590,26 @@ def gh_token():
     return t
 
 
-def gh(path, method='GET', payload=None, ctype='application/json', host=GH_API, raw=None):
+def _http_to_file(url, dst, timeout=900, tries=3):
+    """流式下载到文件：月度 parquet 已超 1GB，不能整块读进内存。"""
+    for i in range(tries):
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': UA})
+            with urllib.request.urlopen(req, timeout=timeout) as r, open(dst, 'wb') as f:
+                while True:
+                    chunk = r.read(1 << 20)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+            return
+        except Exception as e:
+            if i == tries - 1:
+                raise RuntimeError('http download fail %s: %s' % (url.split('?')[0], str(e)[:200]))
+            time.sleep(1.0 * (i + 1))
+
+
+def gh(path, method='GET', payload=None, ctype='application/json', host=GH_API, raw=None,
+       size=None):
     tok = gh_token()
     headers = {'Authorization': 'Bearer ' + tok, 'User-Agent': 'pf-chain',
                'Accept': 'application/vnd.github+json'}
@@ -598,6 +617,8 @@ def gh(path, method='GET', payload=None, ctype='application/json', host=GH_API, 
     if raw is not None:
         data = raw
         headers['Content-Type'] = ctype
+        if size is not None:
+            headers['Content-Length'] = str(size)
     elif payload is not None:
         data = json.dumps(payload).encode()
         headers['Content-Type'] = 'application/json'
@@ -641,10 +662,12 @@ def _upload_asset(owner, name, rel, path):
         if a.get('name') == fn:
             gh('/repos/%s/%s/releases/assets/%d' % (owner, name, a['id']), 'DELETE')
     q = urllib.parse.urlencode({'name': fn})
-    blob = open(path, 'rb').read()
-    gh('/repos/%s/%s/releases/%d/assets?%s' % (owner, name, rel['id'], q), 'POST',
-       ctype='application/octet-stream', raw=blob, host='https://uploads.github.com')
-    print('[gh] uploaded %s (%.1f MB)' % (fn, len(blob) / 1e6), flush=True)
+    size = os.path.getsize(path)
+    with open(path, 'rb') as fh:
+        gh('/repos/%s/%s/releases/%d/assets?%s' % (owner, name, rel['id'], q), 'POST',
+           ctype='application/octet-stream', raw=fh, size=size,
+           host='https://uploads.github.com')
+    print('[gh] uploaded %s (%.1f MB)' % (fn, size / 1e6), flush=True)
 
 
 def publish_day(day, pq_path, meta_path):
@@ -667,6 +690,49 @@ def _as_large_string(tbl):
     if all(a.type == b.type for a, b in zip(fields, tbl.schema)):
         return tbl
     return tbl.cast(pa.schema(fields))
+
+
+def _write_month_stream(sources, out_path, batch_size=100_000):
+    """流式合并写月度 parquet，不做整月 concat/sort（30M+ 行时整月排序会 OOM）。
+
+    ``sources`` 为 ``[(path, bounds_or_None), ...]``；bounds 是 ``[(a, b), ...]``，
+    表示从该文件中剔除 ``window ∈ [a, b)`` 的行。各源按 ts 升序依次写出，
+    并校验全局单调（补数日都在当月尾部时天然成立）。
+    """
+    import numpy as np
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    writer = None
+    total = last_ts = None
+    try:
+        for path, bounds in sources:
+            pf = pq.ParquetFile(path)
+            for batch in pf.iter_batches(batch_size=batch_size):
+                tbl = _as_large_string(pa.Table.from_batches([batch]))
+                if bounds:
+                    win = tbl['window'].to_numpy()
+                    keep = np.ones(tbl.num_rows, dtype=bool)
+                    for a, b in bounds:
+                        keep &= ~((win >= a) & (win < b))
+                    tbl = tbl.filter(pa.array(keep))
+                if tbl.num_rows == 0:
+                    continue
+                first = int(tbl['ts'][0].as_py())
+                if last_ts is not None and first < last_ts:
+                    raise RuntimeError('流式合并检测到 ts 乱序 (first=%d < last=%d)，'
+                                       '不能用流式追加，请改为整月排序' % (first, last_ts))
+                if writer is None:
+                    writer = pq.ParquetWriter(
+                        out_path, tbl.schema, compression='zstd', compression_level=5,
+                        use_dictionary=['outcome', 'side', 'maker', 'taker'])
+                writer.write_table(tbl)
+                total = (total or 0) + tbl.num_rows
+                last_ts = int(tbl['ts'][-1].as_py())
+    finally:
+        if writer is not None:
+            writer.close()
+    return total or 0
 
 
 def publish_month(day, pq_path, meta_path):
@@ -705,37 +771,26 @@ def publish_month(day, pq_path, meta_path):
                             'published_at': datetime.now(timezone.utc).isoformat()})
 
     d0, d1 = ri.day_bounds(day)
-    parts = []
+    sources = []
     if pq_name in assets:
         old_path = os.path.join(tmpdir, 'old_' + pq_name)
-        with open(old_path, 'wb') as f:
-            f.write(_http(assets[pq_name], timeout=600))
-        old_tbl = _as_large_string(pq.read_table(old_path))
-        win = old_tbl['window'].to_numpy()
-        old_tbl = old_tbl.filter(pa.compute.invert(pa.array((win >= d0) & (win < d1))))
-        parts.append(old_tbl)
-    parts.append(_as_large_string(pq.read_table(pq_path)))
-    tbl = pa.concat_tables(parts, promote_options='default') if len(parts) > 1 else parts[0]
-    tbl = tbl.sort_by([('ts', 'ascending')])
+        _http_to_file(assets[pq_name], old_path)
+        sources.append((old_path, [(d0, d1)]))
+    sources.append((pq_path, None))
     month_pq = os.path.join(tmpdir, pq_name)
-    pq.write_table(tbl, month_pq, compression='zstd', compression_level=5,
-                   use_dictionary=['outcome', 'side', 'maker', 'taker'])
+    nrows = _write_month_stream(sources, month_pq)
     month_meta = os.path.join(tmpdir, meta_name)
     with open(month_meta, 'w', encoding='utf-8') as f:
         json.dump(mj, f, ensure_ascii=False)
 
     _upload_asset(owner, name, rel, month_pq)
     _upload_asset(owner, name, rel, month_meta)
-    print('[gh] month %s: days=%d rows=%d' % (month, len(mj['days']), tbl.num_rows),
+    print('[gh] month %s: days=%d rows=%d' % (month, len(mj['days']), nrows),
           flush=True)
 
 
 def publish_month_batch(days):
     """多日补数专用：只下载/重压/上传一次月度文件，把 days 一次性并入。"""
-    import numpy as np
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
     owner, name = GH_REPO.split('/')
     ensure_repo(owner, name)
     rel = _get_release(owner, name, PF_TAG,
@@ -766,31 +821,21 @@ def publish_month_batch(days):
             mj['days'][d].update({'complete': True,
                                   'published_at': datetime.now(timezone.utc).isoformat()})
 
-        parts = []
+        sources = []
         if pq_name in assets:
             old_path = os.path.join(tmpdir, 'old_' + pq_name)
-            with open(old_path, 'wb') as f:
-                f.write(_http(assets[pq_name], timeout=600))
-            old_tbl = _as_large_string(pq.read_table(old_path))
-            win = old_tbl['window'].to_numpy()
-            keep = np.ones(len(win), dtype=bool)
-            for a, b in bounds:
-                keep &= ~((win >= a) & (win < b))
-            parts.append(old_tbl.filter(pa.array(keep)))
+            _http_to_file(assets[pq_name], old_path)
+            sources.append((old_path, bounds))
         for d in dset:
-            parts.append(_as_large_string(
-                pq.read_table(os.path.join(OUT_DIR, 'pf_chain_%s.parquet' % d))))
-        tbl = pa.concat_tables(parts, promote_options='default') if len(parts) > 1 else parts[0]
-        tbl = tbl.sort_by([('ts', 'ascending')])
+            sources.append((os.path.join(OUT_DIR, 'pf_chain_%s.parquet' % d), None))
         month_pq = os.path.join(tmpdir, pq_name)
-        pq.write_table(tbl, month_pq, compression='zstd', compression_level=5,
-                       use_dictionary=['outcome', 'side', 'maker', 'taker'])
+        nrows = _write_month_stream(sources, month_pq)
         month_meta = os.path.join(tmpdir, meta_name)
         with open(month_meta, 'w', encoding='utf-8') as f:
             json.dump(mj, f, ensure_ascii=False)
         _upload_asset(owner, name, rel, month_pq)
         _upload_asset(owner, name, rel, month_meta)
-        print('[batch] month %s: days=%d rows=%d' % (month, len(mj['days']), tbl.num_rows),
+        print('[batch] month %s: days=%d rows=%d' % (month, len(mj['days']), nrows),
               flush=True)
 
 
