@@ -1,8 +1,9 @@
-"""Predict.fun 5m BTC Up/Down 链上成交按日重建（Kaggle 入口）。
+"""Predict.fun BTC Up/Down 链上成交按日重建（Kaggle 入口，默认 5m，支持 PF_WINDOW_MIN=15）。
 
 背景：PF 的 OrderFilled 全部在 BNB Chain 上可查，不需要录制、不需要付费归档。
-本模块按 UTC 日期拉取交易所合约的 OrderFilled 日志，只保留本市场
-（btc-updown-5m-*）的成交，写每日 parquet，可选发布到 GitHub Release。
+本模块按 UTC 日期拉取交易所合约的 OrderFilled 日志，按窗口 token 映射只保留本市场
+（默认 btc-updown-5m-*；PF_WINDOW_MIN=15 对应 btc-updown-15m-*）的成交，
+写每日 parquet，可选发布到 GitHub Release。
 
 端点选择（2026-12-13 实测）：
   - NodeReal 公开端点：支持 5000 块跨度、可回溯 60 天，但过密请求会「静默返回空数组」，
@@ -18,7 +19,8 @@
   PUBLISH    1 = 发布到 GitHub Release（默认 0）
   GH_REPO    发布目标仓库（默认 bailiang0369/pf-chain-data）
   MONTHLY    1 = 月度文件发布（默认 1）；0 = 旧每日 tag 发布（仅兼容）
-  PF_TAG     月度发布固定 tag（默认 pf-chain-v1）
+  PF_TAG     月度发布固定 tag（默认 pf-chain-v1；15m 默认 pf-chain-15m-v1）
+  PF_WINDOW_MIN  窗口分钟数（默认 5；15 = btc-updown-15m-*，共用同一合约，需独立 OUT_DIR/PF_TAG）
   PF_API_KEY PF API key（取窗口 -> token 映射与结算结果）
   PF_CHUNK   单次 eth_getLogs 区块跨度（默认 2000；NodeReal 上限约 5000）
   PF_RPS     全局请求速率上限（默认 10 次/分钟）
@@ -45,7 +47,10 @@ from datetime import datetime, timedelta, timezone
 
 API = 'https://api.predict.fun'
 TOPIC = '0xd0a08e8c493f9c94f29311604c9de1b4e8c8d4c06bd0c789af57f2d65bfec0f6'  # OrderFilled(...)
-W = 300
+WIN_MIN = int(os.environ.get('PF_WINDOW_MIN', '5'))
+assert WIN_MIN in (5, 15), 'PF_WINDOW_MIN 仅支持 5 或 15'
+W = WIN_MIN * 60
+CATEGORY = 'btc-updown-%dm' % WIN_MIN
 DAY = 86400
 GH_API = 'https://api.github.com'
 
@@ -80,7 +85,9 @@ CHUNK = int(os.environ.get('PF_CHUNK', '2000'))
 RPS = float(os.environ.get('PF_RPS', '10'))          # 每分钟请求数上限
 CHUNK_WORKERS = int(os.environ.get('PF_CHUNK_WORKERS', '4'))  # 单日分块并发线程数
 MAX_CHUNKS = int(os.environ.get('PF_MAX_CHUNKS', '0'))
-OUT_DIR = os.environ.get('OUT_DIR', '/kaggle/working/pf_chain')
+OUT_DIR = os.environ.get('OUT_DIR',
+                         '/kaggle/working/pf_chain' if WIN_MIN == 5
+                         else '/kaggle/working/pf_chain_15m')
 PUBLISH = os.environ.get('PUBLISH', '0') == '1'
 SKIP_PUBLISHED = os.environ.get('SKIP_PUBLISHED', '0') == '1'
 GH_REPO = os.environ.get('GH_REPO', 'bailiang0369/pf-chain-data')
@@ -88,7 +95,7 @@ MONTHLY = os.environ.get('MONTHLY', '1') == '1'
 # BATCH_PUBLISH=1：逐日只写本地 parquet/meta，全部算完后一次性合并上传月度文件，
 # 避免多日补数时每天下载/重压/上传 700MB 月度 parquet（可省 80%+ 墙钟时间）。
 BATCH_PUBLISH = os.environ.get('BATCH_PUBLISH', '0') == '1'
-PF_TAG = os.environ.get('PF_TAG', 'pf-chain-v1')
+PF_TAG = os.environ.get('PF_TAG', 'pf-chain-v1' if WIN_MIN == 5 else 'pf-chain-15m-v1')
 UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/120.0 Safari/537.36')
 
@@ -213,7 +220,7 @@ def fetch_meta(windows, tries=3):
     def one(ts):
         for i in range(tries):
             try:
-                d = api('/v1/categories/btc-updown-5m-%d' % ts)['data']
+                d = api('/v1/categories/%s-%d' % (CATEGORY, ts))['data']
                 m = (d.get('markets') or [None])[0]
                 if not m:
                     return ts, {}, {}
